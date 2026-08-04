@@ -4,14 +4,26 @@ const pinoHttp = require("pino-http");
 const cors = require("cors");
 const helmet = require("helmet");
 const mongoSanitize = require("express-mongo-sanitize");
+const swaggerUi = require("swagger-ui-express");
 
 const Config = require("./api/config");
 const Routes = require("./api/routes");
 const Middlewares = require("./api/middlewares");
 const Utils = require("./api/utils");
+const openapiSpec = require("./api/docs/openapi");
 
 const app = express();
 const logger = Utils.Logger;
+
+// API docs — mounted before the global helmet so Swagger UI can use its own
+// relaxed CSP without weakening security headers on the rest of the app.
+app.get("/openapi.json", (_req, res) => res.json(openapiSpec));
+app.use(
+  "/docs",
+  helmet({ contentSecurityPolicy: false }),
+  swaggerUi.serve,
+  swaggerUi.setup(openapiSpec, { customSiteTitle: "Rest-Shop API" })
+);
 
 //Middlewares
 app

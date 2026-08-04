@@ -66,3 +66,18 @@ describe("smoke: request validation", () => {
     expect(res.body).toHaveProperty("msg");
   });
 });
+
+describe("smoke: API docs", () => {
+  it("serves the OpenAPI spec as JSON", async () => {
+    const res = await request(app).get("/openapi.json");
+    expect(res.status).toBe(200);
+    expect(res.body.openapi).toBe("3.0.3");
+    expect(res.body.info.title).toBe("Rest-Shop API");
+  });
+
+  it("serves Swagger UI at /docs", async () => {
+    const res = await request(app).get("/docs/");
+    expect(res.status).toBe(200);
+    expect(res.text).toMatch(/swagger-ui/i);
+  });
+});
