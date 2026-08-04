@@ -3,5 +3,6 @@ const CheckAuth = require("./checkAuth");
 const IdChecker = require("./idChecker");
 const CatchAsync = require("./catchAsync");
 const Validate = require("./validate");
+const RateLimit = require("./rateLimit");
 
-module.exports = { Error, IdChecker, CheckAuth, CatchAsync, Validate };
+module.exports = { Error, IdChecker, CheckAuth, CatchAsync, Validate, RateLimit };

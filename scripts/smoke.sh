@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+#
+# End-to-end smoke test for a RUNNING Rest-Shop API.
+#
+# Prerequisites:
+#   1. MongoDB running and reachable
+#   2. A .env file (see .env.dummy) with MONGOURI / JWT_SECRET / BASE_URL
+#   3. The server started:  pnpm start
+#
+# Usage:
+#   ./scripts/smoke.sh                 # tests http://localhost:4000
+#   BASE_URL=http://host:port ./scripts/smoke.sh
+#
+# Each request prints its JSON body and HTTP status. A fresh user is created
+# and deleted on every run, so it is safe to run repeatedly.
+
+set -u
+
+BASE="${BASE_URL:-http://localhost:4000}"
+EMAIL="smoke_$(date +%s)@example.com"
+PASSWORD="supersecret"
+
+line() { printf '\n════════ %s ════════\n' "$1"; }
+show() { curl -s -w '\nHTTP %{http_code}\n' "$@"; }
+# Pull a JSON string value out of a flat response without needing jq.
+field() { sed "s/.*\"$1\":\"//;s/\".*//"; }
+
+if ! curl -s -o /dev/null "$BASE/"; then
+  echo "✗ Cannot reach $BASE — is the server running?  (pnpm start)" >&2
+  exit 1
+fi
+
+line "1) GET /  (welcome)"
+show "$BASE/"
+
+line "2) GET /products on empty/any DB  → 200, list"
+show "$BASE/products"
+
+line "3) POST /users/signup  → 201, no password in response"
+SIGNUP=$(curl -s -X POST "$BASE/users/signup" -H 'Content-Type: application/json' \
+  -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}")
+echo "$SIGNUP"
+USER_ID=$(printf '%s' "$SIGNUP" | field _id)
+
+line "4) POST /users/signup bad email + short password  → 400 (validation)"
+show -X POST "$BASE/users/signup" -H 'Content-Type: application/json' \
+  -d '{"email":"bad","password":"123"}'
+
+line "5) POST /users/signup duplicate email  → 409"
+show -X POST "$BASE/users/signup" -H 'Content-Type: application/json' \
+  -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}"
+
+line "6) POST /users/login (correct)  → 200 + token"
+LOGIN=$(curl -s -X POST "$BASE/users/login" -H 'Content-Type: application/json' \
+  -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}")
+echo "$LOGIN"
+TOKEN=$(printf '%s' "$LOGIN" | field token)
+
+line "7) login wrong password  → 401 'Invalid credentials'"
+show -X POST "$BASE/users/login" -H 'Content-Type: application/json' \
+  -d "{\"email\":\"$EMAIL\",\"password\":\"wrongpass\"}"
+
+line "7b) login unknown email  → SAME 401 (no account enumeration)"
+show -X POST "$BASE/users/login" -H 'Content-Type: application/json' \
+  -d '{"email":"nobody@example.com","password":"supersecret"}'
+
+line "8) NoSQL-injection attempt on login  → 400, not a bypass"
+show -X POST "$BASE/users/login" -H 'Content-Type: application/json' \
+  -d '{"email":{"$gt":""},"password":"x"}'
+
+line "9) GET /orders no token  → 401 'Auth Failed'"
+show "$BASE/orders"
+
+line "10) GET /orders bad token  → 401 'Invalid token'"
+show "$BASE/orders" -H 'Authorization: Bearer not.a.real.token'
+
+line "11) POST /products (auth)  → 201, price coerced from string"
+show -X POST "$BASE/products" -H "Authorization: Bearer $TOKEN" \
+  -F "name=Coffee Mug" -F "price=12.50"
+
+line "12) POST /products negative price  → 400 (validation)"
+show -X POST "$BASE/products" -H "Authorization: Bearer $TOKEN" \
+  -F "name=Bad" -F "price=-5"
+
+PID=$(curl -s "$BASE/products" | field id)
+
+line "13) POST /orders valid  → 201"
+show -X POST "$BASE/orders" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d "{\"productID\":\"$PID\",\"quantity\":2}"
+
+line "14) POST /orders invalid productID  → 400 (validation before DB)"
+show -X POST "$BASE/orders" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"productID":"xyz"}'
+
+line "15) GET /orders with token  → 200, lists the order"
+show "$BASE/orders" -H "Authorization: Bearer $TOKEN"
+
+line "16) GET /products/not-a-valid-id  → 400 (CastError mapping)"
+show "$BASE/products/not-a-valid-id"
+
+line "17) DELETE another user's id  → 403 'Not authorized'"
+show -X DELETE "$BASE/users/64b7f0f0f0f0f0f0f0f0f0f0" -H "Authorization: Bearer $TOKEN"
+
+line "18) DELETE own account (cleanup)  → 200"
+show -X DELETE "$BASE/users/$USER_ID" -H "Authorization: Bearer $TOKEN"
+
+echo
+echo "Done."

@@ -14,6 +14,11 @@ describe("smoke: app boots and routes are wired", () => {
     expect(res.body.msg).toBe("Welcome to the API");
   });
 
+  it("responses carry rate-limit headers", async () => {
+    const res = await request(app).get("/");
+    expect(res.headers["ratelimit-policy"]).toBeDefined();
+  });
+
   it("GET /orders is protected — 401 when no token is supplied", async () => {
     const res = await request(app).get("/orders");
     expect(res.status).toBe(401);

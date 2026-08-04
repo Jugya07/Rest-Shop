@@ -13,10 +13,18 @@ const Utils = require("./api/utils");
 
 const app = express();
 
+// Restrict CORS to an allowlist when CORS_ORIGIN is set (comma-separated);
+// otherwise allow all origins (convenient for local development).
+const allowedOrigins = (process.env.CORS_ORIGIN || "")
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
 //Middlewares
 app
-  .use(cors())
+  .use(cors(allowedOrigins.length ? { origin: allowedOrigins } : {}))
   .use(helmet())
+  .use(Middlewares.RateLimit.apiLimiter)
   .use(morgan("dev"))
   .use("/uploads", express.static("uploads"))
   .use(express.json())
