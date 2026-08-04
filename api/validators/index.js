@@ -1,8 +1,6 @@
 const { z } = require("zod");
 
-const objectId = z
-  .string()
-  .regex(/^[0-9a-fA-F]{24}$/, "Must be a valid id");
+const objectId = z.string().regex(/^[0-9a-fA-F]{24}$/, "Must be a valid id");
 
 const signup = z.object({
   email: z.email("A valid email is required"),
