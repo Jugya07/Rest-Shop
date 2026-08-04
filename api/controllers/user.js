@@ -2,6 +2,7 @@ const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
 const Models = require("../models");
 const Utils = require("../utils");
+const Config = require("../config");
 const Middlewares = require("../middlewares");
 
 exports.user_signup = Middlewares.CatchAsync(async (req, res, next) => {
@@ -31,7 +32,7 @@ exports.user_login = Middlewares.CatchAsync(async (req, res, next) => {
 
   const token = jwt.sign(
     { email: user.email, userID: user._id },
-    process.env.JWT_SECRET,
+    Config.jwtSecret,
     { expiresIn: "1h" }
   );
 

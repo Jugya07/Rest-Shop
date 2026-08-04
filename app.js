@@ -1,31 +1,24 @@
-require("dotenv").config();
-
 const mongoose = require("mongoose");
 const express = require("express");
-const morgan = require("morgan");
+const pinoHttp = require("pino-http");
 const cors = require("cors");
 const helmet = require("helmet");
 const mongoSanitize = require("express-mongo-sanitize");
 
+const Config = require("./api/config");
 const Routes = require("./api/routes");
 const Middlewares = require("./api/middlewares");
 const Utils = require("./api/utils");
 
 const app = express();
-
-// Restrict CORS to an allowlist when CORS_ORIGIN is set (comma-separated);
-// otherwise allow all origins (convenient for local development).
-const allowedOrigins = (process.env.CORS_ORIGIN || "")
-  .split(",")
-  .map((origin) => origin.trim())
-  .filter(Boolean);
+const logger = Utils.Logger;
 
 //Middlewares
 app
-  .use(cors(allowedOrigins.length ? { origin: allowedOrigins } : {}))
+  .use(cors(Config.corsOrigins.length ? { origin: Config.corsOrigins } : {}))
   .use(helmet())
   .use(Middlewares.RateLimit.apiLimiter)
-  .use(morgan("dev"))
+  .use(pinoHttp({ logger }))
   .use("/uploads", express.static("uploads"))
   .use(express.json())
   .use(express.urlencoded({ extended: true }))
@@ -48,18 +41,30 @@ app.use(Middlewares.Error.errorLogger).use(Middlewares.Error.errorHandler);
 async function start() {
   mongoose.set("strictQuery", false);
   try {
-    await mongoose.connect(process.env.MONGOURI, {
-      serverSelectionTimeoutMS: 5000,
-    });
-    console.log("DB Connected");
+    await mongoose.connect(Config.mongoUri, { serverSelectionTimeoutMS: 5000 });
+    logger.info("DB Connected");
   } catch (err) {
-    console.log(err);
+    logger.error(err, "Failed to connect to MongoDB");
     process.exit(1);
   }
 
-  app.listen(process.env.PORT || 4000, () => {
-    console.log("Server is running");
+  const server = app.listen(Config.port, () => {
+    logger.info(`Server is running on port ${Config.port}`);
   });
+
+  // Graceful shutdown: stop accepting new connections, close the DB, exit.
+  const shutdown = (signal) => {
+    logger.info(`${signal} received, shutting down gracefully`);
+    server.close(() => {
+      mongoose.connection.close(false).finally(() => process.exit(0));
+    });
+    // Don't hang forever if a connection refuses to drain.
+    setTimeout(() => process.exit(1), 10000).unref();
+  };
+
+  ["SIGTERM", "SIGINT"].forEach((signal) =>
+    process.on(signal, () => shutdown(signal))
+  );
 }
 
 // Only boot the server when run directly (`node app.js`), so the app can be

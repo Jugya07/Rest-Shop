@@ -1,0 +1,42 @@
+require("dotenv").config();
+
+// Treat Jest runs as "test" even if NODE_ENV wasn't set explicitly, so tests
+// can import the app without a real database or secret configured.
+const isTest =
+  process.env.NODE_ENV === "test" || Boolean(process.env.JEST_WORKER_ID);
+
+// Fail fast with a clear message instead of surfacing a confusing error deep
+// inside a request when a required variable is missing.
+function required(name) {
+  const value = process.env[name];
+  if (!value) {
+    if (isTest) return "";
+    console.error(`Missing required environment variable: ${name}`);
+    process.exit(1);
+  }
+  return value;
+}
+
+const port = Number(process.env.PORT) || 4000;
+
+const config = {
+  env: process.env.NODE_ENV || "development",
+  isTest,
+  port,
+  baseUrl: process.env.BASE_URL || `http://localhost:${port}`,
+  mongoUri: required("MONGOURI"),
+  jwtSecret: isTest
+    ? process.env.JWT_SECRET || "test-secret"
+    : required("JWT_SECRET"),
+  corsOrigins: (process.env.CORS_ORIGIN || "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean),
+  rateLimit: {
+    max: Number(process.env.RATE_LIMIT_MAX) || 300,
+    authMax: Number(process.env.AUTH_RATE_LIMIT_MAX) || 20,
+  },
+  logLevel: process.env.LOG_LEVEL || (isTest ? "silent" : "info"),
+};
+
+module.exports = config;

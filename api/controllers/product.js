@@ -1,12 +1,24 @@
 const Models = require("../models");
 const Utils = require("../utils");
+const Config = require("../config");
 const Middlewares = require("../middlewares");
 
-exports.product_get = Middlewares.CatchAsync(async (_req, res) => {
-  const products = await Models.Product.find().select("name price _id productImg");
+exports.product_get = Middlewares.CatchAsync(async (req, res) => {
+  const { page, limit, skip } = Utils.getPagination(req.query);
+
+  const [products, total] = await Promise.all([
+    Models.Product.find()
+      .select("name price _id productImg")
+      .skip(skip)
+      .limit(limit),
+    Models.Product.countDocuments(),
+  ]);
 
   const response = {
     count: products.length,
+    total,
+    page,
+    limit,
     products: products.map((doc) => {
       return {
         name: doc.name,
@@ -15,7 +27,7 @@ exports.product_get = Middlewares.CatchAsync(async (_req, res) => {
         productImg: doc.productImg,
         request: {
           type: "GET",
-          url: `${process.env.BASE_URL}/products/` + doc._id,
+          url: `${Config.baseUrl}/products/` + doc._id,
         },
       };
     }),
@@ -34,7 +46,7 @@ exports.product_post = Middlewares.CatchAsync(async (req, res) => {
     product,
     req: {
       type: "GET",
-      url: `${process.env.BASE_URL}/products/` + product._id,
+      url: `${Config.baseUrl}/products/` + product._id,
     },
   };
 
@@ -67,7 +79,7 @@ exports.product_update = Middlewares.CatchAsync(async (req, res, next) => {
     Utils.Response.success({
       req: {
         type: "GET",
-        url: `${process.env.BASE_URL}/products/` + productID,
+        url: `${Config.baseUrl}/products/` + productID,
       },
     })
   );
@@ -81,7 +93,7 @@ exports.product_delete = Middlewares.CatchAsync(async (req, res) => {
     Utils.Response.success({
       req: {
         type: "POST",
-        url: `${process.env.BASE_URL}/products/`,
+        url: `${Config.baseUrl}/products/`,
         body: {
           name: "String",
           price: "Number",

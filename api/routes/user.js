@@ -1,5 +1,3 @@
-require("dotenv").config();
-
 const express = require("express");
 const Controllers = require("../controllers");
 const Middlewares = require("../middlewares");
