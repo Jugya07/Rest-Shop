@@ -35,16 +35,16 @@ On boot the app validates required environment variables, connects to MongoDB, t
 
 ## Environment variables
 
-| Variable | Required | Description |
-|----------|----------|-------------|
-| `MONGOURI` | yes | MongoDB connection string |
-| `JWT_SECRET` | yes | Secret used to sign JWTs |
-| `BASE_URL` | no | Public base URL used in responses/docs (default `http://localhost:PORT`) |
-| `PORT` | no | Port to listen on (default `4000`) |
-| `CORS_ORIGIN` | no | Comma-separated allowlist of origins; all allowed if unset |
-| `RATE_LIMIT_MAX` | no | Max requests per 15 min, global (default `300`) |
-| `AUTH_RATE_LIMIT_MAX` | no | Max requests per 15 min on auth routes (default `20`) |
-| `LOG_LEVEL` | no | Pino log level (default `info`) |
+| Variable              | Required | Description                                                              |
+| --------------------- | -------- | ------------------------------------------------------------------------ |
+| `MONGOURI`            | yes      | MongoDB connection string                                                |
+| `JWT_SECRET`          | yes      | Secret used to sign JWTs                                                 |
+| `BASE_URL`            | no       | Public base URL used in responses/docs (default `http://localhost:PORT`) |
+| `PORT`                | no       | Port to listen on (default `4000`)                                       |
+| `CORS_ORIGIN`         | no       | Comma-separated allowlist of origins; all allowed if unset               |
+| `RATE_LIMIT_MAX`      | no       | Max requests per 15 min, global (default `300`)                          |
+| `AUTH_RATE_LIMIT_MAX` | no       | Max requests per 15 min on auth routes (default `20`)                    |
+| `LOG_LEVEL`           | no       | Pino log level (default `info`)                                          |
 
 ## API documentation
 
@@ -52,20 +52,20 @@ Interactive Swagger UI is served at **`/docs`**, and the raw OpenAPI spec at **`
 
 ### Endpoints
 
-| Method | Path | Auth | Description |
-|--------|------|------|-------------|
-| POST | `/users/signup` | – | Register a user |
-| POST | `/users/login` | – | Log in, returns a JWT |
-| DELETE | `/users/:userID` | Bearer | Delete your own account |
-| GET | `/products` | – | List products (`?page`, `?limit`) |
-| POST | `/products` | Bearer | Create a product (multipart) |
-| GET | `/products/:productID` | – | Get a product |
-| PATCH | `/products/:productID` | Bearer | Update a product |
-| DELETE | `/products/:productID` | Bearer | Delete a product |
-| GET | `/orders` | Bearer | List your orders (`?page`, `?limit`) |
-| POST | `/orders` | Bearer | Place an order |
-| GET | `/orders/:orderID` | Bearer | Get one of your orders |
-| DELETE | `/orders/:orderID` | Bearer | Delete one of your orders |
+| Method | Path                   | Auth   | Description                          |
+| ------ | ---------------------- | ------ | ------------------------------------ |
+| POST   | `/users/signup`        | –      | Register a user                      |
+| POST   | `/users/login`         | –      | Log in, returns a JWT                |
+| DELETE | `/users/:userID`       | Bearer | Delete your own account              |
+| GET    | `/products`            | –      | List products (`?page`, `?limit`)    |
+| POST   | `/products`            | Bearer | Create a product (multipart)         |
+| GET    | `/products/:productID` | –      | Get a product                        |
+| PATCH  | `/products/:productID` | Bearer | Update a product                     |
+| DELETE | `/products/:productID` | Bearer | Delete a product                     |
+| GET    | `/orders`              | Bearer | List your orders (`?page`, `?limit`) |
+| POST   | `/orders`              | Bearer | Place an order                       |
+| GET    | `/orders/:orderID`     | Bearer | Get one of your orders               |
+| DELETE | `/orders/:orderID`     | Bearer | Delete one of your orders            |
 
 Send the token as `Authorization: Bearer <token>`.
 

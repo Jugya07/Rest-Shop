@@ -34,7 +34,11 @@ const openapi = {
         type: "object",
         required: ["email", "password"],
         properties: {
-          email: { type: "string", format: "email", example: "user@example.com" },
+          email: {
+            type: "string",
+            format: "email",
+            example: "user@example.com",
+          },
           password: { type: "string", minLength: 8, example: "supersecret" },
         },
       },
@@ -105,7 +109,11 @@ const openapi = {
         tags: ["Products"],
         summary: "List products (paginated)",
         parameters: [
-          { name: "page", in: "query", schema: { type: "integer", default: 1 } },
+          {
+            name: "page",
+            in: "query",
+            schema: { type: "integer", default: 1 },
+          },
           {
             name: "limit",
             in: "query",
@@ -153,7 +161,10 @@ const openapi = {
             schema: { type: "string" },
           },
         ],
-        responses: { 200: { description: "Product" }, 404: { description: "Not found" } },
+        responses: {
+          200: { description: "Product" },
+          404: { description: "Not found" },
+        },
       },
       patch: {
         tags: ["Products"],
@@ -197,7 +208,11 @@ const openapi = {
         summary: "List your orders (paginated)",
         security: [{ bearerAuth: [] }],
         parameters: [
-          { name: "page", in: "query", schema: { type: "integer", default: 1 } },
+          {
+            name: "page",
+            in: "query",
+            schema: { type: "integer", default: 1 },
+          },
           {
             name: "limit",
             in: "query",

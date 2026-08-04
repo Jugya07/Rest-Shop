@@ -59,9 +59,7 @@ exports.product_get_description = Middlewares.CatchAsync(
 
     const product = await Models.Product.findById(productID);
     if (!product) {
-      return next(
-        new Utils.AppError("No valid entry found with the ID", 404)
-      );
+      return next(new Utils.AppError("No valid entry found with the ID", 404));
     }
     return Utils.Response.send(res, Utils.Response.success(product));
   }
