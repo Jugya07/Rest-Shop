@@ -10,6 +10,7 @@ router.post("/login", Controllers.User.user_login);
 router.delete(
   "/:userID",
   Middlewares.IdChecker("userID"),
+  Middlewares.CheckAuth,
   Controllers.User.user_delete
 );
 

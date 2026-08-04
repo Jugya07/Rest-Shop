@@ -5,6 +5,7 @@ const express = require("express");
 const morgan = require("morgan");
 const cors = require("cors");
 const helmet = require("helmet");
+const mongoSanitize = require("express-mongo-sanitize");
 
 const Routes = require("./api/routes");
 const Middlewares = require("./api/middlewares");
@@ -19,7 +20,8 @@ app
   .use(morgan("dev"))
   .use("/uploads", express.static("uploads"))
   .use(express.json())
-  .use(express.urlencoded({ extended: true }));
+  .use(express.urlencoded({ extended: true }))
+  .use(mongoSanitize());
 
 //checkRoute
 app.get("/", (_req, res) => {
@@ -31,24 +33,31 @@ app.use("/products", Routes.Product);
 app.use("/orders", Routes.Order);
 app.use("/users", Routes.User);
 
-//Mongoose
-mongoose.set("strictQuery", false);
-mongoose.connect(
-  process.env.MONGOURI,
-  { serverSelectionTimeoutMS: 5000 },
-  (err) => {
-    if (err) {
-      console.log(err);
-      process.exit(1);
-    } else {
-      console.log("DB Connected");
-    }
-  }
-);
-
 // Error Handlers
 app.use(Middlewares.Error.errorLogger).use(Middlewares.Error.errorHandler);
 
-app.listen(process.env.PORT || 4000, () => {
-  console.log("Server is running");
-});
+//Mongoose + server startup — connect first, then listen.
+async function start() {
+  mongoose.set("strictQuery", false);
+  try {
+    await mongoose.connect(process.env.MONGOURI, {
+      serverSelectionTimeoutMS: 5000,
+    });
+    console.log("DB Connected");
+  } catch (err) {
+    console.log(err);
+    process.exit(1);
+  }
+
+  app.listen(process.env.PORT || 4000, () => {
+    console.log("Server is running");
+  });
+}
+
+// Only boot the server when run directly (`node app.js`), so the app can be
+// imported by tests without opening a DB connection or a listening socket.
+if (require.main === module) {
+  start();
+}
+
+module.exports = app;

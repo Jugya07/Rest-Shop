@@ -9,7 +9,7 @@ const checkAuth = CatchAsync(async (req, _res, next) => {
     return next(Utils.Response.error("Auth Failed", 400));
   }
   const token = req.headers.authorization.split(" ")[1];
-  const decoded = await jwt.verify(token, process.env.JWT_KEY);
+  const decoded = await jwt.verify(token, process.env.JWT_SECRET);
   req.userData = decoded;
   next();
 });

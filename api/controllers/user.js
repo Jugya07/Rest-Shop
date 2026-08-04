@@ -41,7 +41,7 @@ exports.user_login = Middlewares.CatchAsync(async (req, res, next) => {
     if (result) {
       const token = jwt.sign(
         { email: user.email, userID: user._id },
-        process.env.JWT_KEY,
+        process.env.JWT_SECRET,
         {
           expiresIn: "1h",
         }
@@ -55,6 +55,12 @@ exports.user_login = Middlewares.CatchAsync(async (req, res, next) => {
 
 exports.user_delete = Middlewares.CatchAsync(async (req, res, next) => {
   const { userID } = req.params;
+
+  // A user may only delete their own account.
+  if (req.userData.userID !== userID) {
+    return next(Utils.Response.error("Not authorized", 403));
+  }
+
   const user = await Models.User.findOneAndDelete({ _id: userID });
 
   if (user) {

@@ -1,4 +1,3 @@
-const mongoose = require("mongoose");
 const Models = require("../models");
 const Utils = require("../utils");
 const Middlewares = require("../middlewares");
@@ -30,20 +29,16 @@ exports.product_get = Middlewares.CatchAsync(async (_req, res, next) => {
 
 exports.product_post = Middlewares.CatchAsync(async (req, res, next) => {
   const { name, price } = req.body;
-  const { productImg } = req.file;
-  if (
-    !name ||
-    typeof name !== String ||
-    !price ||
-    typeof price !== Number ||
-    !productImg
-  ) {
+
+  if (!name || typeof name !== "string" || price == null || isNaN(Number(price))) {
     return next(Utils.Response.error("Invalid field", 400));
   }
+
+  const productImg = req.file ? req.file.path : undefined;
+
   const product = await Models.Product.create({
-    _id: new mongoose.Types.ObjectId(),
     name,
-    price,
+    price: Number(price),
     productImg,
   });
 
@@ -58,18 +53,22 @@ exports.product_post = Middlewares.CatchAsync(async (req, res, next) => {
   return res.json(Utils.Response.success(newProduct, 201));
 });
 
-exports.product_get_description = Middlewares.CatchAsync(async (req, res) => {
-  const { productID } = req.params;
+exports.product_get_description = Middlewares.CatchAsync(
+  async (req, res, next) => {
+    const { productID } = req.params;
 
-  const product = await Models.Product.findById(productID);
+    const product = await Models.Product.findById(productID);
 
-  if (!product) {
-    return next(Utils.Response.error("No valid entry found with the ID", 400));
+    if (!product) {
+      return next(
+        Utils.Response.error("No valid entry found with the ID", 400)
+      );
+    }
+    return res.json(Utils.Response.success(product));
   }
-  return res.json(Utils.Response.success(product));
-});
+);
 
-exports.product_update = Middlewares.CatchAsync(async (req, res) => {
+exports.product_update = Middlewares.CatchAsync(async (req, res, next) => {
   const { productID } = req.params;
   const product = await Models.Product.findById(productID);
   if (!product) {
@@ -80,7 +79,7 @@ exports.product_update = Middlewares.CatchAsync(async (req, res) => {
     Utils.Response.success({
       req: {
         type: "GET",
-        url: `${process.env.BASE_URL}/products/` + id,
+        url: `${process.env.BASE_URL}/products/` + productID,
       },
     })
   );
