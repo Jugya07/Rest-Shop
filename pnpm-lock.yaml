@@ -26,6 +26,9 @@ importers:
       express-mongo-sanitize:
         specifier: ^2.2.0
         version: 2.2.0
+      express-rate-limit:
+        specifier: ^8.6.2
+        version: 8.6.2(express@4.22.2)
       helmet:
         specifier: ^7.0.0
         version: 7.2.0
@@ -1054,6 +1057,12 @@ packages:
   express-mongo-sanitize@2.2.0:
     resolution: {integrity: sha512-PZBs5nwhD6ek9ZuP+W2xmpvcrHwXZxD5GdieX2dsjPbAbH4azOkrHbycBud2QRU+YQF1CT+pki/lZGedHgo/dQ==}
     engines: {node: '>=10'}
+
+  express-rate-limit@8.6.2:
+    resolution: {integrity: sha512-YH4ru+eOJxQABscKFfRCy9R7x9QFGdezclVMwwgFFndzS2Xnm0uo6B0ABZsLhcpeptGv2qvuJVWlQr9gQZoC3A==}
+    engines: {node: '>= 16'}
+    peerDependencies:
+      express: '>= 4.11'
 
   express@4.22.2:
     resolution: {integrity: sha512-IuL+Elrou2ZvCFHs18/CIzy2Nzvo25nZ1/D2eIZlz7c+QUayAcYoiM2BthCjs+EBHVpjYjcuLDAiCWgeIX3X1Q==}
@@ -3385,6 +3394,14 @@ snapshots:
       jest-util: 30.4.1
 
   express-mongo-sanitize@2.2.0: {}
+
+  express-rate-limit@8.6.2(express@4.22.2):
+    dependencies:
+      debug: 4.4.3
+      express: 4.22.2
+      ip-address: 10.4.0
+    transitivePeerDependencies:
+      - supports-color
 
   express@4.22.2:
     dependencies:

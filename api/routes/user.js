@@ -8,11 +8,13 @@ const router = express.Router();
 
 router.post(
   "/signup",
+  Middlewares.RateLimit.authLimiter,
   Middlewares.Validate(Utils.Validators.signup),
   Controllers.User.user_signup
 );
 router.post(
   "/login",
+  Middlewares.RateLimit.authLimiter,
   Middlewares.Validate(Utils.Validators.login),
   Controllers.User.user_login
 );

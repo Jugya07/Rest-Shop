@@ -7,6 +7,11 @@ const orderSchema = mongoose.Schema({
     required: true,
   },
   quantity: { type: Number, default: 1 },
+  user: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "User",
+    required: true,
+  },
 });
 
 module.exports = mongoose.model("Order", orderSchema);
