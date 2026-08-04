@@ -2,11 +2,8 @@ const Utils = require("../utils");
 const Models = require("../models");
 const Middlewares = require("../middlewares");
 
-exports.order_get = Middlewares.CatchAsync(async (_req, res, next) => {
+exports.order_get = Middlewares.CatchAsync(async (_req, res) => {
   const orders = await Models.Order.find();
-  if (orders.length === 0) {
-    return next(Utils.Response.error("No Orders yet created!", 400));
-  }
   const result = {
     count: orders.length,
     orders: orders.map((doc) => {
@@ -21,20 +18,20 @@ exports.order_get = Middlewares.CatchAsync(async (_req, res, next) => {
       };
     }),
   };
-  return res.json(Utils.Response.success(result));
+  return Utils.Response.send(res, Utils.Response.success(result));
 });
 
 exports.order_post = Middlewares.CatchAsync(async (req, res, next) => {
   const { productID, quantity } = req.body;
   const product = await Models.Product.findById(productID);
   if (!product) {
-    return next(Utils.Response.error("No Product with the id!", 400));
+    return next(new Utils.AppError("No Product with the id!", 404));
   }
-  const order = await Models.Order.create({
-    quantity,
-    product: productID,
-  });
-  return res.json(Utils.Response.success({ createdOrder: order }));
+  const order = await Models.Order.create({ quantity, product: productID });
+  return Utils.Response.send(
+    res,
+    Utils.Response.success({ createdOrder: order }, 201)
+  );
 });
 
 exports.order_get_description = Middlewares.CatchAsync(
@@ -42,20 +39,23 @@ exports.order_get_description = Middlewares.CatchAsync(
     const { orderID } = req.params;
     const order = await Models.Order.findById({ _id: orderID });
     if (!order) {
-      return next(Utils.Response.error("No order with the id!", 400));
+      return next(new Utils.AppError("No order with the id!", 404));
     }
-    return res.json({
-      order,
-      req: {
-        type: "GET",
-        url: `${process.env.BASE_URL}/orders/`,
-      },
-    });
+    return Utils.Response.send(
+      res,
+      Utils.Response.success({
+        order,
+        req: {
+          type: "GET",
+          url: `${process.env.BASE_URL}/orders/`,
+        },
+      })
+    );
   }
 );
 
 exports.order_delete = Middlewares.CatchAsync(async (req, res) => {
   const { orderID } = req.params;
   await Models.Order.deleteOne({ _id: orderID });
-  return res.json(Utils.Response.success("Order deleted"));
+  return Utils.Response.send(res, Utils.Response.success("Order deleted"));
 });
