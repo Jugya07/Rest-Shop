@@ -2,11 +2,8 @@ const Models = require("../models");
 const Utils = require("../utils");
 const Middlewares = require("../middlewares");
 
-exports.product_get = Middlewares.CatchAsync(async (_req, res, next) => {
-  const products = await Models.Product.find().select("name price _id");
-  if (products.length === 0) {
-    return next(Utils.Response.error("No Products", 404));
-  }
+exports.product_get = Middlewares.CatchAsync(async (_req, res) => {
+  const products = await Models.Product.find().select("name price _id productImg");
 
   const response = {
     count: products.length,
@@ -24,23 +21,14 @@ exports.product_get = Middlewares.CatchAsync(async (_req, res, next) => {
     }),
   };
 
-  return res.json(Utils.Response.success(response));
+  return Utils.Response.send(res, Utils.Response.success(response));
 });
 
-exports.product_post = Middlewares.CatchAsync(async (req, res, next) => {
+exports.product_post = Middlewares.CatchAsync(async (req, res) => {
   const { name, price } = req.body;
-
-  if (!name || typeof name !== "string" || price == null || isNaN(Number(price))) {
-    return next(Utils.Response.error("Invalid field", 400));
-  }
-
   const productImg = req.file ? req.file.path : undefined;
 
-  const product = await Models.Product.create({
-    name,
-    price: Number(price),
-    productImg,
-  });
+  const product = await Models.Product.create({ name, price, productImg });
 
   const newProduct = {
     product,
@@ -50,7 +38,7 @@ exports.product_post = Middlewares.CatchAsync(async (req, res, next) => {
     },
   };
 
-  return res.json(Utils.Response.success(newProduct, 201));
+  return Utils.Response.send(res, Utils.Response.success(newProduct, 201));
 });
 
 exports.product_get_description = Middlewares.CatchAsync(
@@ -58,13 +46,12 @@ exports.product_get_description = Middlewares.CatchAsync(
     const { productID } = req.params;
 
     const product = await Models.Product.findById(productID);
-
     if (!product) {
       return next(
-        Utils.Response.error("No valid entry found with the ID", 400)
+        new Utils.AppError("No valid entry found with the ID", 404)
       );
     }
-    return res.json(Utils.Response.success(product));
+    return Utils.Response.send(res, Utils.Response.success(product));
   }
 );
 
@@ -72,10 +59,11 @@ exports.product_update = Middlewares.CatchAsync(async (req, res, next) => {
   const { productID } = req.params;
   const product = await Models.Product.findById(productID);
   if (!product) {
-    return next(Utils.Response.error("No product found with the id!", 400));
+    return next(new Utils.AppError("No product found with the id!", 404));
   }
   await Models.Product.updateOne({ _id: productID }, { $set: req.body });
-  return res.json(
+  return Utils.Response.send(
+    res,
     Utils.Response.success({
       req: {
         type: "GET",
@@ -88,7 +76,8 @@ exports.product_update = Middlewares.CatchAsync(async (req, res, next) => {
 exports.product_delete = Middlewares.CatchAsync(async (req, res) => {
   const { productID } = req.params;
   await Models.Product.deleteOne({ _id: productID });
-  return res.json(
+  return Utils.Response.send(
+    res,
     Utils.Response.success({
       req: {
         type: "POST",

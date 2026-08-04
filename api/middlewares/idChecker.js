@@ -3,7 +3,7 @@ const Utils = require("../utils");
 function idChecker(id, type = "params") {
   return (req, _res, next) => {
     if (!Utils.MongooseID.objectIdChecker(req[type][id])) {
-      return next(Utils.Response.error(`Invalid ${id}`, 400));
+      return next(new Utils.AppError(`Invalid ${id}`, 400));
     }
     return next();
   };
