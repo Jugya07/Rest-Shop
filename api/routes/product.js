@@ -11,6 +11,7 @@ router.post(
   "/",
   Middlewares.CheckAuth,
   Utils.Multer.upload.single("productImg"),
+  Middlewares.Validate(Utils.Validators.productCreate),
   Controllers.Product.product_post
 );
 router.get("/:productID", Controllers.Product.product_get_description);

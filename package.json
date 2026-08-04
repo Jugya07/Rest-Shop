@@ -10,7 +10,9 @@
   "author": "Jugya",
   "license": "ISC",
   "pnpm": {
-    "onlyBuiltDependencies": ["bcrypt"]
+    "onlyBuiltDependencies": [
+      "bcrypt"
+    ]
   },
   "dependencies": {
     "bcrypt": "^5.1.0",
@@ -23,7 +25,8 @@
     "jsonwebtoken": "^9.0.0",
     "mongoose": "^6.8.1",
     "morgan": "^1.10.0",
-    "multer": "1.4.5-lts.1"
+    "multer": "1.4.5-lts.1",
+    "zod": "^4.4.3"
   },
   "devDependencies": {
     "jest": "^30.4.2",

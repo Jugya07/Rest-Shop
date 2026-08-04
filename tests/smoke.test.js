@@ -3,10 +3,9 @@ const app = require("../app");
 
 /**
  * Smoke tests: boot the app in-process (no DB connection) and hit the routes
- * that can be exercised without the database. These guard the wiring that the
- * Phase 0 blockers broke — module resolution, handler signatures, and the
- * auth middleware chain — so a broken require or missing `next` fails CI
- * instead of production.
+ * that can be exercised without the database — routing, the auth middleware
+ * chain, and request validation. These guard the wiring so a broken require,
+ * a missing guard, or a validation regression fails CI instead of production.
  */
 describe("smoke: app boots and routes are wired", () => {
   it("GET / returns the welcome payload", async () => {
@@ -15,28 +14,50 @@ describe("smoke: app boots and routes are wired", () => {
     expect(res.body.msg).toBe("Welcome to the API");
   });
 
-  it("GET /orders is protected — rejects when no token is supplied", async () => {
+  it("GET /orders is protected — 401 when no token is supplied", async () => {
     const res = await request(app).get("/orders");
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(401);
     expect(res.body.msg).toBe("Auth Failed");
   });
 
-  it("DELETE /users/:id is protected — rejects when no token is supplied", async () => {
-    const res = await request(app).delete(
-      "/users/64b7f0f0f0f0f0f0f0f0f0f0"
-    );
-    expect(res.status).toBe(400);
+  it("DELETE /users/:id is protected — 401 when no token is supplied", async () => {
+    const res = await request(app).delete("/users/64b7f0f0f0f0f0f0f0f0f0f0");
+    expect(res.status).toBe(401);
     expect(res.body.msg).toBe("Auth Failed");
-  });
-
-  it("POST /users/signup rejects an empty body with 400", async () => {
-    const res = await request(app).post("/users/signup").send({});
-    expect(res.status).toBe(400);
-    expect(res.body.msg).toBe("Invalid Fields");
   });
 
   it("unknown routes return 404", async () => {
     const res = await request(app).get("/does-not-exist");
     expect(res.status).toBe(404);
+  });
+});
+
+describe("smoke: request validation", () => {
+  it("rejects signup with an empty body", async () => {
+    const res = await request(app).post("/users/signup").send({});
+    expect(res.status).toBe(400);
+    expect(typeof res.body.msg).toBe("string");
+    expect(res.body.msg.length).toBeGreaterThan(0);
+  });
+
+  it("rejects signup with an invalid email and short password", async () => {
+    const res = await request(app)
+      .post("/users/signup")
+      .send({ email: "not-an-email", password: "123" });
+    expect(res.status).toBe(400);
+    expect(res.body.msg).toMatch(/email/i);
+  });
+
+  it("rejects login with a missing password", async () => {
+    const res = await request(app)
+      .post("/users/login")
+      .send({ email: "user@example.com" });
+    expect(res.status).toBe(400);
+  });
+
+  it("error responses carry a matching status field and message", async () => {
+    const res = await request(app).post("/users/signup").send({});
+    expect(res.body.status).toBe(400);
+    expect(res.body).toHaveProperty("msg");
   });
 });

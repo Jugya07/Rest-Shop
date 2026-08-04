@@ -11,4 +11,13 @@ const userSchema = mongoose.Schema({
   password: { type: String, required: true },
 });
 
+// Never expose the password hash (or internal version key) in API responses.
+userSchema.set("toJSON", {
+  transform: (_doc, ret) => {
+    delete ret.password;
+    delete ret.__v;
+    return ret;
+  },
+});
+
 module.exports = mongoose.model("User", userSchema);
