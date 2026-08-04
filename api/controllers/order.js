@@ -1,11 +1,22 @@
 const Utils = require("../utils");
 const Models = require("../models");
+const Config = require("../config");
 const Middlewares = require("../middlewares");
 
 exports.order_get = Middlewares.CatchAsync(async (req, res) => {
-  const orders = await Models.Order.find({ user: req.userData.userID });
+  const { page, limit, skip } = Utils.getPagination(req.query);
+  const filter = { user: req.userData.userID };
+
+  const [orders, total] = await Promise.all([
+    Models.Order.find(filter).skip(skip).limit(limit),
+    Models.Order.countDocuments(filter),
+  ]);
+
   const result = {
     count: orders.length,
+    total,
+    page,
+    limit,
     orders: orders.map((doc) => {
       return {
         _id: doc._id,
@@ -13,7 +24,7 @@ exports.order_get = Middlewares.CatchAsync(async (req, res) => {
         quantity: doc.quantity,
         req: {
           type: "GET",
-          url: `${process.env.BASE_URL}/orders/` + doc._id,
+          url: `${Config.baseUrl}/orders/` + doc._id,
         },
       };
     }),
@@ -54,7 +65,7 @@ exports.order_get_description = Middlewares.CatchAsync(
         order,
         req: {
           type: "GET",
-          url: `${process.env.BASE_URL}/orders/`,
+          url: `${Config.baseUrl}/orders/`,
         },
       })
     );

@@ -48,9 +48,9 @@ function normalize(err) {
 function errorLogger(err, _req, _res, next) {
   const { status, msg } = normalize(err);
   if (status >= 500) {
-    console.error(err);
+    Utils.Logger.error(err);
   } else {
-    console.error(`Error -> Code: ${status} | Message: ${msg}`);
+    Utils.Logger.warn(`Error -> Code: ${status} | Message: ${msg}`);
   }
   next(err);
 }
