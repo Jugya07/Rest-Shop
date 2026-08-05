@@ -4,5 +4,6 @@ const User = require("./user");
 const Category = require("./category");
 const Brand = require("./brand");
 const Cart = require("./cart");
+const Payment = require("./payment");
 
-module.exports = { Order, Product, User, Category, Brand, Cart };
+module.exports = { Order, Product, User, Category, Brand, Cart, Payment };

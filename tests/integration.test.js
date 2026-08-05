@@ -585,3 +585,182 @@ describe("integration: inventory", () => {
     expect(res.body.msg.products[0].name).toBe("LowItem");
   });
 });
+
+describe("integration: payments and refunds", () => {
+  const WEBHOOK_SECRET = "whsec_test";
+
+  // Check out a fresh order and return its id (product has ample stock).
+  async function pendingOrder(adminToken, customerToken, price = "20") {
+    const productId = await createProduct(adminToken, "Payable", price, 50);
+    await request(app)
+      .post("/cart/items")
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({ productID: productId, quantity: 1 });
+    const checkout = await request(app)
+      .post("/orders")
+      .set("Authorization", `Bearer ${customerToken}`);
+    return { orderId: checkout.body.msg.createdOrder._id, productId };
+  }
+
+  async function createIntent(customerToken, orderId) {
+    return request(app)
+      .post("/payments")
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({ orderID: orderId });
+  }
+
+  function sendWebhook(intentId, type, signature = WEBHOOK_SECRET) {
+    return request(app)
+      .post("/payments/webhook")
+      .set("x-webhook-signature", signature)
+      .send({ intentId, type });
+  }
+
+  it("creates a payment intent for a pending order", async () => {
+    const adminToken = await registerAdmin("payadmin@example.com");
+    const customerToken = await register("paycust@example.com");
+    const { orderId } = await pendingOrder(adminToken, customerToken, "20");
+
+    const res = await createIntent(customerToken, orderId);
+    expect(res.status).toBe(201);
+    expect(res.body.msg.clientSecret).toEqual(expect.any(String));
+    expect(res.body.msg.payment.status).toBe("requires_payment");
+    expect(res.body.msg.payment.amount).toBe(20);
+    // The client secret is not persisted in serialized payments.
+    expect(res.body.msg.payment.clientSecret).toBeUndefined();
+  });
+
+  it("reuses an open intent instead of creating duplicates", async () => {
+    const adminToken = await registerAdmin("payadmin2@example.com");
+    const customerToken = await register("paycust2@example.com");
+    const { orderId } = await pendingOrder(adminToken, customerToken);
+
+    const first = await createIntent(customerToken, orderId);
+    const second = await createIntent(customerToken, orderId);
+    expect(second.body.msg.payment._id).toBe(first.body.msg.payment._id);
+  });
+
+  it("marks the order paid on a succeeded webhook and is idempotent", async () => {
+    const adminToken = await registerAdmin("payadmin3@example.com");
+    const customerToken = await register("paycust3@example.com");
+    const { orderId } = await pendingOrder(adminToken, customerToken);
+    const intent = await createIntent(customerToken, orderId);
+    const intentId = intent.body.msg.payment.intentId;
+
+    const hook = await sendWebhook(intentId, "payment.succeeded");
+    expect(hook.status).toBe(200);
+
+    const order = await request(app)
+      .get(`/orders/${orderId}`)
+      .set("Authorization", `Bearer ${customerToken}`);
+    expect(order.body.msg.order.status).toBe("paid");
+
+    // A replayed event changes nothing and still acks.
+    const replay = await sendWebhook(intentId, "payment.succeeded");
+    expect(replay.status).toBe(200);
+
+    const payment = await request(app)
+      .get(`/payments/${intent.body.msg.payment._id}`)
+      .set("Authorization", `Bearer ${customerToken}`);
+    expect(payment.body.msg.payment.status).toBe("succeeded");
+  });
+
+  it("rejects a webhook with a bad signature", async () => {
+    const adminToken = await registerAdmin("payadmin4@example.com");
+    const customerToken = await register("paycust4@example.com");
+    const { orderId } = await pendingOrder(adminToken, customerToken);
+    const intent = await createIntent(customerToken, orderId);
+
+    const bad = await sendWebhook(
+      intent.body.msg.payment.intentId,
+      "payment.succeeded",
+      "wrong-secret"
+    );
+    expect(bad.status).toBe(400);
+  });
+
+  it("cancels the order and releases stock on a failed webhook", async () => {
+    const adminToken = await registerAdmin("payadmin5@example.com");
+    const customerToken = await register("paycust5@example.com");
+    const { orderId, productId } = await pendingOrder(
+      adminToken,
+      customerToken
+    );
+    const intent = await createIntent(customerToken, orderId);
+
+    // Stock was reserved at checkout.
+    let product = await request(app).get(`/products/${productId}`);
+    expect(product.body.msg.stock.reserved).toBe(1);
+
+    await sendWebhook(intent.body.msg.payment.intentId, "payment.failed");
+
+    const order = await request(app)
+      .get(`/orders/${orderId}`)
+      .set("Authorization", `Bearer ${customerToken}`);
+    expect(order.body.msg.order.status).toBe("cancelled");
+
+    product = await request(app).get(`/products/${productId}`);
+    expect(product.body.msg.stock.reserved).toBe(0);
+    expect(product.body.msg.stock.available).toBe(50);
+  });
+
+  it("can't create an intent for a non-pending order", async () => {
+    const adminToken = await registerAdmin("payadmin6@example.com");
+    const customerToken = await register("paycust6@example.com");
+    const { orderId } = await pendingOrder(adminToken, customerToken);
+    const intent = await createIntent(customerToken, orderId);
+    await sendWebhook(intent.body.msg.payment.intentId, "payment.succeeded");
+
+    const again = await createIntent(customerToken, orderId);
+    expect(again.status).toBe(409);
+  });
+
+  it("refunds a succeeded payment (admin), refunding the order and stock", async () => {
+    const adminToken = await registerAdmin("payadmin7@example.com");
+    const customerToken = await register("paycust7@example.com");
+    const { orderId, productId } = await pendingOrder(
+      adminToken,
+      customerToken,
+      "30"
+    );
+    const intent = await createIntent(customerToken, orderId);
+    const paymentId = intent.body.msg.payment._id;
+    await sendWebhook(intent.body.msg.payment.intentId, "payment.succeeded");
+
+    // Customers can't refund.
+    const forbidden = await request(app)
+      .post(`/payments/${paymentId}/refund`)
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({});
+    expect(forbidden.status).toBe(403);
+
+    const refund = await request(app)
+      .post(`/payments/${paymentId}/refund`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ reason: "customer request" });
+    expect(refund.status).toBe(200);
+    expect(refund.body.msg.payment.status).toBe("refunded");
+
+    const order = await request(app)
+      .get(`/orders/${orderId}`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(order.body.msg.order.status).toBe("refunded");
+
+    const product = await request(app).get(`/products/${productId}`);
+    expect(product.body.msg.stock.reserved).toBe(0);
+    expect(product.body.msg.stock.available).toBe(50);
+  });
+
+  it("won't refund a payment that hasn't succeeded", async () => {
+    const adminToken = await registerAdmin("payadmin8@example.com");
+    const customerToken = await register("paycust8@example.com");
+    const { orderId } = await pendingOrder(adminToken, customerToken);
+    const intent = await createIntent(customerToken, orderId);
+
+    const refund = await request(app)
+      .post(`/payments/${intent.body.msg.payment._id}/refund`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({});
+    expect(refund.status).toBe(409);
+  });
+});

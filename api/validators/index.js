@@ -88,6 +88,15 @@ const orderStatusUpdate = z.object({
   status: z.enum(ADMIN_SETTABLE_STATUSES),
 });
 
+const paymentCreate = z.object({
+  orderID: objectId,
+});
+
+const paymentRefund = z.object({
+  amount: z.coerce.number().positive("Amount must be positive").optional(),
+  reason: z.string().trim().optional(),
+});
+
 module.exports = {
   signup,
   login,
@@ -101,4 +110,6 @@ module.exports = {
   cartAddItem,
   cartUpdateItem,
   orderStatusUpdate,
+  paymentCreate,
+  paymentRefund,
 };

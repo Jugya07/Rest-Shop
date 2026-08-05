@@ -22,6 +22,7 @@ EMAIL="smoke_$(date +%s)@example.com"
 PASSWORD="supersecret"
 ADMIN_EMAIL="smoke_admin@example.com"
 ADMIN_PASSWORD="supersecret"
+WEBHOOK_SECRET="${PAYMENT_WEBHOOK_SECRET:-whsec_test}"
 
 line() { printf '\n════════ %s ════════\n' "$1"; }
 show() { curl -s -w '\nHTTP %{http_code}\n' "$@"; }
@@ -117,16 +118,32 @@ ORDER_ID=$(printf '%s' "$ORDER" | field _id)
 line "18) GET /orders with token  → 200, lists the order"
 show "$BASE/orders" -H "Authorization: Bearer $TOKEN"
 
-line "19) POST /orders/:id/cancel (owner)  → 200, status cancelled"
-show -X POST "$BASE/orders/$ORDER_ID/cancel" -H "Authorization: Bearer $TOKEN"
+line "19) POST /payments (create intent)  → 201, clientSecret returned"
+PAY=$(curl -s -X POST "$BASE/payments" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d "{\"orderID\":\"$ORDER_ID\"}")
+echo "$PAY"
+INTENT_ID=$(printf '%s' "$PAY" | field intentId)
+PAYMENT_ID=$(printf '%s' "$PAY" | field _id)
 
-line "20) GET /products/not-a-valid-id  → 400 (CastError mapping)"
+line "20) POST /payments/webhook succeeded  → 200, order becomes paid"
+show -X POST "$BASE/payments/webhook" -H "x-webhook-signature: $WEBHOOK_SECRET" \
+  -H 'Content-Type: application/json' \
+  -d "{\"intentId\":\"$INTENT_ID\",\"type\":\"payment.succeeded\"}"
+
+line "21) GET /orders/:id  → 200, status now 'paid'"
+show "$BASE/orders/$ORDER_ID" -H "Authorization: Bearer $TOKEN"
+
+line "22) POST /payments/:id/refund (admin)  → 200, order refunded"
+show -X POST "$BASE/payments/$PAYMENT_ID/refund" -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' -d '{"reason":"smoke test"}'
+
+line "23) GET /products/not-a-valid-id  → 400 (CastError mapping)"
 show "$BASE/products/not-a-valid-id"
 
-line "21) DELETE another user's id  → 403 'Not authorized'"
+line "24) DELETE another user's id  → 403 'Not authorized'"
 show -X DELETE "$BASE/users/64b7f0f0f0f0f0f0f0f0f0f0" -H "Authorization: Bearer $TOKEN"
 
-line "22) DELETE own account (cleanup)  → 200"
+line "25) DELETE own account (cleanup)  → 200"
 show -X DELETE "$BASE/users/$USER_ID" -H "Authorization: Bearer $TOKEN"
 
 echo

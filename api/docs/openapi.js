@@ -8,7 +8,7 @@ const openapi = {
     title: "Rest-Shop API",
     version: "1.0.0",
     description:
-      "REST API for products, categories, brands, inventory, a per-user cart, orders, and users. Most write endpoints require a Bearer JWT obtained from POST /users/login. Catalog and stock management require an admin role. Orders are created by checking out the cart, which reserves stock so products can't be oversold.",
+      "REST API for products, categories, brands, inventory, a per-user cart, orders, payments, and users. Most write endpoints require a Bearer JWT obtained from POST /users/login. Catalog and stock management require an admin role. Orders are created by checking out the cart (which reserves stock so products can't be oversold), then paid via a gateway payment intent confirmed by webhook; admins can refund.",
   },
   servers: [{ url: Config.baseUrl }],
   components: {
@@ -760,6 +760,128 @@ const openapi = {
           403: { description: "Not the order owner" },
           404: { description: "Not found" },
           409: { description: "Order is not pending" },
+        },
+      },
+    },
+    "/payments": {
+      post: {
+        tags: ["Payments"],
+        summary: "Create a payment intent for a pending order",
+        description:
+          "Returns a clientSecret (once) the client uses to complete payment with the gateway. Reuses an open intent if one already exists for the order.",
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["orderID"],
+                properties: { orderID: { type: "string" } },
+              },
+            },
+          },
+        },
+        responses: {
+          201: { description: "Payment intent created" },
+          200: { description: "Existing open intent returned" },
+          401: { description: "Not authenticated" },
+          403: { description: "Not the order owner" },
+          404: { description: "Order not found" },
+          409: { description: "Order is not awaiting payment" },
+        },
+      },
+    },
+    "/payments/webhook": {
+      post: {
+        tags: ["Payments"],
+        summary: "Gateway webhook (signature-verified, no auth)",
+        description:
+          "Called by the payment gateway. Requires an x-webhook-signature header matching the configured secret. On payment.succeeded the order becomes paid; on payment.failed it is cancelled and stock released. Idempotent.",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["intentId", "type"],
+                properties: {
+                  intentId: { type: "string" },
+                  type: {
+                    type: "string",
+                    enum: ["payment.succeeded", "payment.failed"],
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: "Acknowledged" },
+          400: { description: "Invalid signature or event type" },
+          404: { description: "Unknown payment intent" },
+        },
+      },
+    },
+    "/payments/{paymentID}": {
+      get: {
+        tags: ["Payments"],
+        summary: "Get a payment (owner or admin)",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: "paymentID",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        responses: {
+          200: { description: "Payment" },
+          401: { description: "Not authenticated" },
+          403: { description: "Not the payer" },
+          404: { description: "Not found" },
+        },
+      },
+    },
+    "/payments/{paymentID}/refund": {
+      post: {
+        tags: ["Payments"],
+        summary: "Refund a succeeded payment (admin only)",
+        description:
+          "Full or partial refund. A full refund marks the payment and order refunded and releases any stock the order still held.",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: "paymentID",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        requestBody: {
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                properties: {
+                  amount: {
+                    type: "number",
+                    description: "Defaults to the full refundable balance",
+                  },
+                  reason: { type: "string" },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: "Refunded payment" },
+          400: { description: "Amount exceeds refundable balance" },
+          401: { description: "Not authenticated" },
+          403: { description: "Not an admin" },
+          404: { description: "Not found" },
+          409: { description: "Payment has not succeeded" },
         },
       },
     },

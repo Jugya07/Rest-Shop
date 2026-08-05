@@ -10,7 +10,8 @@ A REST API for a product catalog, shopping cart, and orders, built with Node.js,
 - Product search, price/category/brand filtering, and sorting
 - Per-user shopping cart with live pricing and subtotal
 - Inventory tracking with stock reservation at checkout to prevent overselling, plus a low-stock filter
-- Checkout into multi-line orders with price snapshots and a status lifecycle (pending → paid → processing → shipped → delivered, plus cancelled)
+- Checkout into multi-line orders with price snapshots and a status lifecycle (pending → paid → processing → shipped → delivered, plus cancelled/refunded)
+- Payments via a pluggable gateway (mock provider included): payment intents, signature-verified idempotent webhooks, and admin refunds
 - Request validation (Zod) and centralized error handling with accurate HTTP status codes
 - Per-user order ownership and authorization
 - Security: Helmet, CORS allowlist, rate limiting, NoSQL-injection sanitization
@@ -41,16 +42,19 @@ On boot the app validates required environment variables, connects to MongoDB, t
 
 ## Environment variables
 
-| Variable              | Required | Description                                                              |
-| --------------------- | -------- | ------------------------------------------------------------------------ |
-| `MONGOURI`            | yes      | MongoDB connection string                                                |
-| `JWT_SECRET`          | yes      | Secret used to sign JWTs                                                 |
-| `BASE_URL`            | no       | Public base URL used in responses/docs (default `http://localhost:PORT`) |
-| `PORT`                | no       | Port to listen on (default `4000`)                                       |
-| `CORS_ORIGIN`         | no       | Comma-separated allowlist of origins; all allowed if unset               |
-| `RATE_LIMIT_MAX`      | no       | Max requests per 15 min, global (default `300`)                          |
-| `AUTH_RATE_LIMIT_MAX` | no       | Max requests per 15 min on auth routes (default `20`)                    |
-| `LOG_LEVEL`           | no       | Pino log level (default `info`)                                          |
+| Variable                 | Required | Description                                                              |
+| ------------------------ | -------- | ------------------------------------------------------------------------ |
+| `MONGOURI`               | yes      | MongoDB connection string                                                |
+| `JWT_SECRET`             | yes      | Secret used to sign JWTs                                                 |
+| `BASE_URL`               | no       | Public base URL used in responses/docs (default `http://localhost:PORT`) |
+| `PORT`                   | no       | Port to listen on (default `4000`)                                       |
+| `CORS_ORIGIN`            | no       | Comma-separated allowlist of origins; all allowed if unset               |
+| `RATE_LIMIT_MAX`         | no       | Max requests per 15 min, global (default `300`)                          |
+| `AUTH_RATE_LIMIT_MAX`    | no       | Max requests per 15 min on auth routes (default `20`)                    |
+| `LOG_LEVEL`              | no       | Pino log level (default `info`)                                          |
+| `CURRENCY`               | no       | Currency code for payments (default `usd`)                               |
+| `PAYMENT_PROVIDER`       | no       | Payment gateway adapter (default `mock`)                                 |
+| `PAYMENT_WEBHOOK_SECRET` | no       | Secret the payment webhook checks (default `whsec_test`)                 |
 
 ## API documentation
 
@@ -58,41 +62,47 @@ Interactive Swagger UI is served at **`/docs`**, and the raw OpenAPI spec at **`
 
 ### Endpoints
 
-| Method | Path                         | Auth   | Description                           |
-| ------ | ---------------------------- | ------ | ------------------------------------- |
-| POST   | `/users/signup`              | –      | Register a user (always a customer)   |
-| POST   | `/users/login`               | –      | Log in, returns a JWT                 |
-| DELETE | `/users/:userID`             | Bearer | Delete your own account               |
-| GET    | `/products`                  | –      | List/search products (see below)      |
-| POST   | `/products`                  | Admin  | Create a product (multipart)          |
-| GET    | `/products/:productID`       | –      | Get a product                         |
-| PATCH  | `/products/:productID`       | Admin  | Update a product                      |
-| PATCH  | `/products/:productID/stock` | Admin  | Set available stock                   |
-| DELETE | `/products/:productID`       | Admin  | Delete a product                      |
-| GET    | `/categories`                | –      | List categories (`?parent`)           |
-| POST   | `/categories`                | Admin  | Create a category                     |
-| GET    | `/categories/:categoryID`    | –      | Get a category                        |
-| PATCH  | `/categories/:categoryID`    | Admin  | Update a category                     |
-| DELETE | `/categories/:categoryID`    | Admin  | Delete a category                     |
-| GET    | `/brands`                    | –      | List brands                           |
-| POST   | `/brands`                    | Admin  | Create a brand                        |
-| GET    | `/brands/:brandID`           | –      | Get a brand                           |
-| PATCH  | `/brands/:brandID`           | Admin  | Update a brand                        |
-| DELETE | `/brands/:brandID`           | Admin  | Delete a brand                        |
-| GET    | `/cart`                      | Bearer | Get your cart (priced, with subtotal) |
-| POST   | `/cart/items`                | Bearer | Add an item (merges quantity)         |
-| PATCH  | `/cart/items/:productID`     | Bearer | Set an item's quantity                |
-| DELETE | `/cart/items/:productID`     | Bearer | Remove an item                        |
-| DELETE | `/cart`                      | Bearer | Empty the cart                        |
-| GET    | `/orders`                    | Bearer | List orders (`?scope=all` for admin)  |
-| POST   | `/orders`                    | Bearer | Checkout — order from your cart       |
-| GET    | `/orders/:orderID`           | Bearer | Get an order (owner or admin)         |
-| PATCH  | `/orders/:orderID/status`    | Admin  | Update order status                   |
-| POST   | `/orders/:orderID/cancel`    | Bearer | Cancel your own pending order         |
+| Method | Path                          | Auth   | Description                           |
+| ------ | ----------------------------- | ------ | ------------------------------------- |
+| POST   | `/users/signup`               | –      | Register a user (always a customer)   |
+| POST   | `/users/login`                | –      | Log in, returns a JWT                 |
+| DELETE | `/users/:userID`              | Bearer | Delete your own account               |
+| GET    | `/products`                   | –      | List/search products (see below)      |
+| POST   | `/products`                   | Admin  | Create a product (multipart)          |
+| GET    | `/products/:productID`        | –      | Get a product                         |
+| PATCH  | `/products/:productID`        | Admin  | Update a product                      |
+| PATCH  | `/products/:productID/stock`  | Admin  | Set available stock                   |
+| DELETE | `/products/:productID`        | Admin  | Delete a product                      |
+| GET    | `/categories`                 | –      | List categories (`?parent`)           |
+| POST   | `/categories`                 | Admin  | Create a category                     |
+| GET    | `/categories/:categoryID`     | –      | Get a category                        |
+| PATCH  | `/categories/:categoryID`     | Admin  | Update a category                     |
+| DELETE | `/categories/:categoryID`     | Admin  | Delete a category                     |
+| GET    | `/brands`                     | –      | List brands                           |
+| POST   | `/brands`                     | Admin  | Create a brand                        |
+| GET    | `/brands/:brandID`            | –      | Get a brand                           |
+| PATCH  | `/brands/:brandID`            | Admin  | Update a brand                        |
+| DELETE | `/brands/:brandID`            | Admin  | Delete a brand                        |
+| GET    | `/cart`                       | Bearer | Get your cart (priced, with subtotal) |
+| POST   | `/cart/items`                 | Bearer | Add an item (merges quantity)         |
+| PATCH  | `/cart/items/:productID`      | Bearer | Set an item's quantity                |
+| DELETE | `/cart/items/:productID`      | Bearer | Remove an item                        |
+| DELETE | `/cart`                       | Bearer | Empty the cart                        |
+| GET    | `/orders`                     | Bearer | List orders (`?scope=all` for admin)  |
+| POST   | `/orders`                     | Bearer | Checkout — order from your cart       |
+| GET    | `/orders/:orderID`            | Bearer | Get an order (owner or admin)         |
+| PATCH  | `/orders/:orderID/status`     | Admin  | Update order status                   |
+| POST   | `/orders/:orderID/cancel`     | Bearer | Cancel your own pending order         |
+| POST   | `/payments`                   | Bearer | Create a payment intent for an order  |
+| POST   | `/payments/webhook`           | –      | Gateway callback (signature-verified) |
+| GET    | `/payments/:paymentID`        | Bearer | Get a payment (owner or admin)        |
+| POST   | `/payments/:paymentID/refund` | Admin  | Refund a succeeded payment            |
 
 Send the token as `Authorization: Bearer <token>`.
 
 **Ordering flow:** add products to the cart (`POST /cart/items`), then check out with `POST /orders`, which snapshots current prices into a new `pending` order and empties the cart. Admins move orders through the lifecycle via `PATCH /orders/:orderID/status`; owners can cancel while still `pending`.
+
+**Payment flow:** create a payment intent with `POST /payments` for a pending order and complete it with the returned `clientSecret` via the gateway. The gateway then calls `POST /payments/webhook` (verified against `PAYMENT_WEBHOOK_SECRET`): `payment.succeeded` marks the order `paid`, `payment.failed` cancels it and releases stock. Admins refund with `POST /payments/:paymentID/refund`; a full refund marks the order `refunded` and returns any held stock. Only a mock provider ships today — swap `api/services/payments.js` for a real Stripe/Razorpay adapter with the same interface.
 
 **Product listing** supports `?page`, `?limit`, `?search`, `?category=<id>`, `?brand=<id>`, `?minPrice`, `?maxPrice`, `?status=active|draft|all` (default `active`), `?sort=newest|oldest|price_asc|price_desc|name`, and `?lowStock=true` (products at/below their threshold).
 

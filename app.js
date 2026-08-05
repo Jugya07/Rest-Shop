@@ -47,6 +47,7 @@ app.use("/categories", Routes.Category);
 app.use("/brands", Routes.Brand);
 app.use("/cart", Routes.Cart);
 app.use("/orders", Routes.Order);
+app.use("/payments", Routes.Payment);
 app.use("/users", Routes.User);
 
 // Error Handlers

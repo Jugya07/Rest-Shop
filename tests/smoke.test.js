@@ -43,6 +43,20 @@ describe("smoke: app boots and routes are wired", () => {
     expect(res.body.msg).toBe("Auth Failed");
   });
 
+  it("POST /payments is protected — 401 when no token is supplied", async () => {
+    const res = await request(app).post("/payments").send({});
+    expect(res.status).toBe(401);
+    expect(res.body.msg).toBe("Auth Failed");
+  });
+
+  it("POST /payments/webhook with a bad signature → 400", async () => {
+    const res = await request(app)
+      .post("/payments/webhook")
+      .set("x-webhook-signature", "nope")
+      .send({ intentId: "pi_x", type: "payment.succeeded" });
+    expect(res.status).toBe(400);
+  });
+
   it("unknown routes return 404", async () => {
     const res = await request(app).get("/does-not-exist");
     expect(res.status).toBe(404);
