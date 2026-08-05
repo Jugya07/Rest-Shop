@@ -31,7 +31,7 @@ exports.user_login = Middlewares.CatchAsync(async (req, res, next) => {
   }
 
   const token = jwt.sign(
-    { email: user.email, userID: user._id },
+    { email: user.email, userID: user._id, role: user.role },
     Config.jwtSecret,
     { expiresIn: "1h" }
   );
