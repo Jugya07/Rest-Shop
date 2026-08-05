@@ -16,9 +16,12 @@
 
 set -u
 
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BASE="${BASE_URL:-http://localhost:4000}"
 EMAIL="smoke_$(date +%s)@example.com"
 PASSWORD="supersecret"
+ADMIN_EMAIL="smoke_admin@example.com"
+ADMIN_PASSWORD="supersecret"
 
 line() { printf '\n════════ %s ════════\n' "$1"; }
 show() { curl -s -w '\nHTTP %{http_code}\n' "$@"; }
@@ -74,34 +77,52 @@ show "$BASE/orders"
 line "10) GET /orders bad token  → 401 'Invalid token'"
 show "$BASE/orders" -H 'Authorization: Bearer not.a.real.token'
 
-line "11) POST /products (auth)  → 201, price coerced from string"
+line "11) POST /products as customer  → 403 (catalog writes are admin-only)"
 show -X POST "$BASE/products" -H "Authorization: Bearer $TOKEN" \
   -F "name=Coffee Mug" -F "price=12.50"
 
-line "12) POST /products negative price  → 400 (validation)"
-show -X POST "$BASE/products" -H "Authorization: Bearer $TOKEN" \
+line "12) Provision an admin (seed script) and log in"
+(cd "$ROOT" && ADMIN_EMAIL="$ADMIN_EMAIL" ADMIN_PASSWORD="$ADMIN_PASSWORD" \
+  node scripts/seed-admin.js) || echo "(seed-admin failed — is the DB reachable?)"
+ADMIN_LOGIN=$(curl -s -X POST "$BASE/users/login" -H 'Content-Type: application/json' \
+  -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}")
+ADMIN_TOKEN=$(printf '%s' "$ADMIN_LOGIN" | field token)
+
+line "13) POST /products as admin  → 201, price coerced from string"
+show -X POST "$BASE/products" -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -F "name=Coffee Mug" -F "price=12.50"
+
+line "14) POST /products negative price (admin)  → 400 (validation)"
+show -X POST "$BASE/products" -H "Authorization: Bearer $ADMIN_TOKEN" \
   -F "name=Bad" -F "price=-5"
 
 PID=$(curl -s "$BASE/products" | field id)
 
-line "13) POST /orders valid  → 201"
-show -X POST "$BASE/orders" -H "Authorization: Bearer $TOKEN" \
+line "15) POST /cart/items (customer)  → 201, item added"
+show -X POST "$BASE/cart/items" -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d "{\"productID\":\"$PID\",\"quantity\":2}"
 
-line "14) POST /orders invalid productID  → 400 (validation before DB)"
-show -X POST "$BASE/orders" -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' -d '{"productID":"xyz"}'
+line "16) GET /cart  → 200, priced with subtotal"
+show "$BASE/cart" -H "Authorization: Bearer $TOKEN"
 
-line "15) GET /orders with token  → 200, lists the order"
+line "17) POST /orders (checkout)  → 201, order from cart"
+ORDER=$(curl -s -X POST "$BASE/orders" -H "Authorization: Bearer $TOKEN")
+echo "$ORDER"
+ORDER_ID=$(printf '%s' "$ORDER" | field _id)
+
+line "18) GET /orders with token  → 200, lists the order"
 show "$BASE/orders" -H "Authorization: Bearer $TOKEN"
 
-line "16) GET /products/not-a-valid-id  → 400 (CastError mapping)"
+line "19) POST /orders/:id/cancel (owner)  → 200, status cancelled"
+show -X POST "$BASE/orders/$ORDER_ID/cancel" -H "Authorization: Bearer $TOKEN"
+
+line "20) GET /products/not-a-valid-id  → 400 (CastError mapping)"
 show "$BASE/products/not-a-valid-id"
 
-line "17) DELETE another user's id  → 403 'Not authorized'"
+line "21) DELETE another user's id  → 403 'Not authorized'"
 show -X DELETE "$BASE/users/64b7f0f0f0f0f0f0f0f0f0f0" -H "Authorization: Bearer $TOKEN"
 
-line "18) DELETE own account (cleanup)  → 200"
+line "22) DELETE own account (cleanup)  → 200"
 show -X DELETE "$BASE/users/$USER_ID" -H "Authorization: Bearer $TOKEN"
 
 echo

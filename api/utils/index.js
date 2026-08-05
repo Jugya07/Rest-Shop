@@ -6,6 +6,8 @@ const Validators = require("../validators");
 const Logger = require("./logger");
 const { getPagination } = require("./pagination");
 const slugify = require("./slugify");
+const { round2, priceCartItems } = require("./pricing");
+const OrderStatus = require("./orderStatus");
 
 module.exports = {
   Multer,
@@ -16,4 +18,7 @@ module.exports = {
   Logger,
   getPagination,
   slugify,
+  round2,
+  priceCartItems,
+  OrderStatus,
 };

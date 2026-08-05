@@ -8,7 +8,7 @@ const openapi = {
     title: "Rest-Shop API",
     version: "1.0.0",
     description:
-      "REST API for products, categories, brands, orders, and users. Most write endpoints require a Bearer JWT obtained from POST /users/login. Catalog management (products, categories, brands) requires an admin role.",
+      "REST API for products, categories, brands, a per-user cart, orders, and users. Most write endpoints require a Bearer JWT obtained from POST /users/login. Catalog management (products, categories, brands) requires an admin role. Orders are created by checking out the cart.",
   },
   servers: [{ url: Config.baseUrl }],
   components: {
@@ -479,31 +479,30 @@ const openapi = {
         },
       },
     },
-    "/orders": {
+    "/cart": {
       get: {
-        tags: ["Orders"],
-        summary: "List your orders (paginated)",
+        tags: ["Cart"],
+        summary: "Get your cart (priced, with subtotal)",
         security: [{ bearerAuth: [] }],
-        parameters: [
-          {
-            name: "page",
-            in: "query",
-            schema: { type: "integer", default: 1 },
-          },
-          {
-            name: "limit",
-            in: "query",
-            schema: { type: "integer", default: 20, maximum: 100 },
-          },
-        ],
         responses: {
-          200: { description: "Paginated list of the caller's orders" },
+          200: { description: "The caller's cart" },
           401: { description: "Not authenticated" },
         },
       },
+      delete: {
+        tags: ["Cart"],
+        summary: "Empty your cart",
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: { description: "Cleared cart" },
+          401: { description: "Not authenticated" },
+        },
+      },
+    },
+    "/cart/items": {
       post: {
-        tags: ["Orders"],
-        summary: "Place an order",
+        tags: ["Cart"],
+        summary: "Add an item (quantity merges if already present)",
         security: [{ bearerAuth: [] }],
         requestBody: {
           required: true,
@@ -521,17 +520,110 @@ const openapi = {
           },
         },
         responses: {
-          201: { description: "Created" },
-          400: { description: "Validation error" },
+          201: { description: "Updated cart" },
+          400: { description: "Product not available / validation error" },
           401: { description: "Not authenticated" },
           404: { description: "Product not found" },
+        },
+      },
+    },
+    "/cart/items/{productID}": {
+      patch: {
+        tags: ["Cart"],
+        summary: "Set the quantity of a cart item",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: "productID",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["quantity"],
+                properties: {
+                  quantity: { type: "integer", minimum: 1 },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: "Updated cart" },
+          401: { description: "Not authenticated" },
+          404: { description: "Item not in cart" },
+        },
+      },
+      delete: {
+        tags: ["Cart"],
+        summary: "Remove a cart item",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: "productID",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        responses: {
+          200: { description: "Updated cart" },
+          401: { description: "Not authenticated" },
+        },
+      },
+    },
+    "/orders": {
+      get: {
+        tags: ["Orders"],
+        summary: "List orders (your own; admins can pass ?scope=all)",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: "page",
+            in: "query",
+            schema: { type: "integer", default: 1 },
+          },
+          {
+            name: "limit",
+            in: "query",
+            schema: { type: "integer", default: 20, maximum: 100 },
+          },
+          {
+            name: "scope",
+            in: "query",
+            description: "Admins only: 'all' lists every order",
+            schema: { type: "string", enum: ["all"] },
+          },
+        ],
+        responses: {
+          200: { description: "Paginated list of orders" },
+          401: { description: "Not authenticated" },
+        },
+      },
+      post: {
+        tags: ["Orders"],
+        summary: "Checkout — create an order from your cart",
+        description:
+          "Snapshots current prices of the cart's items into a new pending order, then empties the cart. Takes no body.",
+        security: [{ bearerAuth: [] }],
+        responses: {
+          201: { description: "Created order" },
+          400: { description: "Cart is empty" },
+          401: { description: "Not authenticated" },
+          409: { description: "A cart product is no longer available" },
         },
       },
     },
     "/orders/{orderID}": {
       get: {
         tags: ["Orders"],
-        summary: "Get one of your orders",
+        summary: "Get an order (owner or admin)",
         security: [{ bearerAuth: [] }],
         parameters: [
           {
@@ -548,9 +640,56 @@ const openapi = {
           404: { description: "Not found" },
         },
       },
-      delete: {
+    },
+    "/orders/{orderID}/status": {
+      patch: {
         tags: ["Orders"],
-        summary: "Delete one of your orders",
+        summary: "Update order status (admin only)",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: "orderID",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["status"],
+                properties: {
+                  status: {
+                    type: "string",
+                    enum: [
+                      "paid",
+                      "processing",
+                      "shipped",
+                      "delivered",
+                      "cancelled",
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: "Updated order" },
+          401: { description: "Not authenticated" },
+          403: { description: "Not an admin" },
+          404: { description: "Not found" },
+          409: { description: "Order is in a terminal state" },
+        },
+      },
+    },
+    "/orders/{orderID}/cancel": {
+      post: {
+        tags: ["Orders"],
+        summary: "Cancel your own pending order",
         security: [{ bearerAuth: [] }],
         parameters: [
           {
@@ -561,10 +700,11 @@ const openapi = {
           },
         ],
         responses: {
-          200: { description: "Deleted" },
+          200: { description: "Cancelled order" },
           401: { description: "Not authenticated" },
           403: { description: "Not the order owner" },
           404: { description: "Not found" },
+          409: { description: "Order is not pending" },
         },
       },
     },

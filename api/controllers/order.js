@@ -5,10 +5,15 @@ const Middlewares = require("../middlewares");
 
 exports.order_get = Middlewares.CatchAsync(async (req, res) => {
   const { page, limit, skip } = Utils.getPagination(req.query);
-  const filter = { user: req.userData.userID };
+
+  // Admins may list every order with ?scope=all; otherwise callers see only
+  // their own.
+  const isAdmin = req.userData.role === "admin";
+  const filter =
+    isAdmin && req.query.scope === "all" ? {} : { user: req.userData.userID };
 
   const [orders, total] = await Promise.all([
-    Models.Order.find(filter).skip(skip).limit(limit),
+    Models.Order.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
     Models.Order.countDocuments(filter),
   ]);
 
@@ -17,32 +22,60 @@ exports.order_get = Middlewares.CatchAsync(async (req, res) => {
     total,
     page,
     limit,
-    orders: orders.map((doc) => {
-      return {
-        _id: doc._id,
-        product: doc.product,
-        quantity: doc.quantity,
-        req: {
-          type: "GET",
-          url: `${Config.baseUrl}/orders/` + doc._id,
-        },
-      };
-    }),
+    orders: orders.map((doc) => ({
+      _id: doc._id,
+      status: doc.status,
+      totals: doc.totals,
+      itemCount: doc.items.length,
+      createdAt: doc.createdAt,
+      req: {
+        type: "GET",
+        url: `${Config.baseUrl}/orders/` + doc._id,
+      },
+    })),
   };
   return Utils.Response.send(res, Utils.Response.success(result));
 });
 
+// Checkout: turn the caller's current cart into an order, snapshotting prices,
+// then empty the cart.
 exports.order_post = Middlewares.CatchAsync(async (req, res, next) => {
-  const { productID, quantity } = req.body;
-  const product = await Models.Product.findById(productID);
-  if (!product) {
-    return next(new Utils.AppError("No Product with the id!", 404));
-  }
-  const order = await Models.Order.create({
-    quantity,
-    product: productID,
+  const cart = await Models.Cart.findOne({
     user: req.userData.userID,
+  }).populate("items.product", "name price status");
+
+  if (!cart || cart.items.length === 0) {
+    return next(new Utils.AppError("Cart is empty", 400));
+  }
+
+  // Refuse checkout if any line's product has gone missing or inactive, rather
+  // than silently dropping it.
+  for (const item of cart.items) {
+    if (!item.product) {
+      return next(
+        new Utils.AppError("A product in your cart is no longer available", 409)
+      );
+    }
+    if (item.product.status !== "active") {
+      return next(
+        new Utils.AppError(`"${item.product.name}" is no longer available`, 409)
+      );
+    }
+  }
+
+  const { lines, subtotal } = Utils.priceCartItems(cart.items);
+
+  const order = await Models.Order.create({
+    user: req.userData.userID,
+    items: lines,
+    totals: { subtotal, grandTotal: subtotal },
+    status: "pending",
+    statusHistory: [{ status: "pending" }],
   });
+
+  cart.items = [];
+  await cart.save();
+
   return Utils.Response.send(
     res,
     Utils.Response.success({ createdOrder: order }, 201)
@@ -52,28 +85,42 @@ exports.order_post = Middlewares.CatchAsync(async (req, res, next) => {
 exports.order_get_description = Middlewares.CatchAsync(
   async (req, res, next) => {
     const { orderID } = req.params;
-    const order = await Models.Order.findById({ _id: orderID });
+    const order = await Models.Order.findById(orderID);
     if (!order) {
       return next(new Utils.AppError("No order with the id!", 404));
     }
-    if (order.user.toString() !== req.userData.userID) {
+    const isOwner = order.user.toString() === req.userData.userID;
+    if (!isOwner && req.userData.role !== "admin") {
       return next(new Utils.AppError("Not authorized", 403));
     }
-    return Utils.Response.send(
-      res,
-      Utils.Response.success({
-        order,
-        req: {
-          type: "GET",
-          url: `${Config.baseUrl}/orders/`,
-        },
-      })
-    );
+    return Utils.Response.send(res, Utils.Response.success({ order }));
   }
 );
 
-exports.order_delete = Middlewares.CatchAsync(async (req, res, next) => {
+// Admin-driven lifecycle transition (payment, fulfillment, etc.).
+exports.order_update_status = Middlewares.CatchAsync(async (req, res, next) => {
   const { orderID } = req.params;
+  const { status } = req.body;
+
+  const order = await Models.Order.findById(orderID);
+  if (!order) {
+    return next(new Utils.AppError("No order with the id!", 404));
+  }
+  if (Utils.OrderStatus.TERMINAL_STATUSES.includes(order.status)) {
+    return next(new Utils.AppError(`Order is already ${order.status}`, 409));
+  }
+
+  order.status = status;
+  order.statusHistory.push({ status });
+  await order.save();
+
+  return Utils.Response.send(res, Utils.Response.success({ order }));
+});
+
+// Owner cancellation, only allowed while the order is still pending.
+exports.order_cancel = Middlewares.CatchAsync(async (req, res, next) => {
+  const { orderID } = req.params;
+
   const order = await Models.Order.findById(orderID);
   if (!order) {
     return next(new Utils.AppError("No order with the id!", 404));
@@ -81,6 +128,15 @@ exports.order_delete = Middlewares.CatchAsync(async (req, res, next) => {
   if (order.user.toString() !== req.userData.userID) {
     return next(new Utils.AppError("Not authorized", 403));
   }
-  await Models.Order.deleteOne({ _id: orderID });
-  return Utils.Response.send(res, Utils.Response.success("Order deleted"));
+  if (order.status !== "pending") {
+    return next(
+      new Utils.AppError("Only pending orders can be cancelled", 409)
+    );
+  }
+
+  order.status = "cancelled";
+  order.statusHistory.push({ status: "cancelled" });
+  await order.save();
+
+  return Utils.Response.send(res, Utils.Response.success({ order }));
 });

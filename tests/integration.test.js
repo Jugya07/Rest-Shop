@@ -235,62 +235,194 @@ describe("integration: products", () => {
   });
 });
 
-describe("integration: orders and ownership", () => {
-  async function createProduct(adminToken) {
-    const res = await request(app)
-      .post("/products")
-      .set("Authorization", `Bearer ${adminToken}`)
-      .field("name", "Widget")
-      .field("price", "9.99");
-    return res.body.msg.product._id;
-  }
+async function createProduct(adminToken, name = "Widget", price = "9.99") {
+  const res = await request(app)
+    .post("/products")
+    .set("Authorization", `Bearer ${adminToken}`)
+    .field("name", name)
+    .field("price", price);
+  return res.body.msg.product._id;
+}
 
-  it("places an order tied to the authenticated user", async () => {
-    const adminToken = await registerAdmin("owneradmin@example.com");
-    const customerToken = await register("owner@example.com");
-    const productId = await createProduct(adminToken);
+describe("integration: cart", () => {
+  it("adds items, merges quantities, and computes a subtotal", async () => {
+    const adminToken = await registerAdmin("cartadmin@example.com");
+    const customerToken = await register("cartuser@example.com");
+    const a = await createProduct(adminToken, "Mug", "5");
+    const b = await createProduct(adminToken, "Plate", "10");
 
-    const res = await request(app)
-      .post("/orders")
+    await request(app)
+      .post("/cart/items")
       .set("Authorization", `Bearer ${customerToken}`)
-      .send({ productID: productId, quantity: 2 });
-    expect(res.status).toBe(201);
-    expect(res.body.msg.createdOrder.user).toBeDefined();
-    expect(res.body.msg.createdOrder.quantity).toBe(2);
+      .send({ productID: a, quantity: 2 });
+    // Adding the same product again merges into the existing line.
+    await request(app)
+      .post("/cart/items")
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({ productID: a, quantity: 1 });
+    await request(app)
+      .post("/cart/items")
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({ productID: b, quantity: 1 });
+
+    const cart = await request(app)
+      .get("/cart")
+      .set("Authorization", `Bearer ${customerToken}`);
+    expect(cart.status).toBe(200);
+    expect(cart.body.msg.count).toBe(2);
+    // (5 * 3) + (10 * 1) = 25
+    expect(cart.body.msg.subtotal).toBe(25);
+
+    // Update and remove.
+    const updated = await request(app)
+      .patch(`/cart/items/${a}`)
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({ quantity: 1 });
+    expect(updated.body.msg.subtotal).toBe(15);
+
+    const removed = await request(app)
+      .delete(`/cart/items/${b}`)
+      .set("Authorization", `Bearer ${customerToken}`);
+    expect(removed.body.msg.count).toBe(1);
+    expect(removed.body.msg.subtotal).toBe(5);
   });
 
-  it("prevents a different user from reading or deleting the order", async () => {
-    const adminToken = await registerAdmin("owneradmin2@example.com");
-    const ownerToken = await register("owner2@example.com");
-    const intruderToken = await register("intruder@example.com");
-    const productId = await createProduct(adminToken);
+  it("rejects adding a non-existent product", async () => {
+    const customerToken = await register("cartuser2@example.com");
+    const res = await request(app)
+      .post("/cart/items")
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({ productID: "64b7f0f0f0f0f0f0f0f0f0f0", quantity: 1 });
+    expect(res.status).toBe(404);
+  });
+});
 
-    const created = await request(app)
+describe("integration: checkout and order lifecycle", () => {
+  async function cartCheckout(customerToken, productId, quantity = 1) {
+    await request(app)
+      .post("/cart/items")
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({ productID: productId, quantity });
+    return request(app)
       .post("/orders")
-      .set("Authorization", `Bearer ${ownerToken}`)
-      .send({ productID: productId });
+      .set("Authorization", `Bearer ${customerToken}`);
+  }
+
+  it("checks out the cart into a multi-line order and empties the cart", async () => {
+    const adminToken = await registerAdmin("coadmin@example.com");
+    const customerToken = await register("cocust@example.com");
+    const productId = await createProduct(adminToken, "Widget", "9.99");
+
+    const res = await cartCheckout(customerToken, productId, 2);
+    expect(res.status).toBe(201);
+    const order = res.body.msg.createdOrder;
+    expect(order.user).toBeDefined();
+    expect(order.status).toBe("pending");
+    expect(order.items).toHaveLength(1);
+    expect(order.items[0].quantity).toBe(2);
+    expect(order.items[0].unitPrice).toBe(9.99);
+    expect(order.items[0].lineTotal).toBe(19.98);
+    expect(order.totals.grandTotal).toBe(19.98);
+
+    // Cart is emptied after checkout.
+    const cart = await request(app)
+      .get("/cart")
+      .set("Authorization", `Bearer ${customerToken}`);
+    expect(cart.body.msg.count).toBe(0);
+  });
+
+  it("rejects checkout with an empty cart", async () => {
+    const customerToken = await register("emptycart@example.com");
+    const res = await request(app)
+      .post("/orders")
+      .set("Authorization", `Bearer ${customerToken}`);
+    expect(res.status).toBe(400);
+    expect(res.body.msg).toBe("Cart is empty");
+  });
+
+  it("lets an admin advance status and blocks changes to a delivered order", async () => {
+    const adminToken = await registerAdmin("statusadmin@example.com");
+    const customerToken = await register("statuscust@example.com");
+    const productId = await createProduct(adminToken);
+    const created = await cartCheckout(customerToken, productId);
     const orderId = created.body.msg.createdOrder._id;
 
+    const paid = await request(app)
+      .patch(`/orders/${orderId}/status`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ status: "delivered" });
+    expect(paid.status).toBe(200);
+    expect(paid.body.msg.order.status).toBe("delivered");
+    expect(paid.body.msg.order.statusHistory.length).toBeGreaterThanOrEqual(2);
+
+    // Terminal orders can't transition further.
+    const again = await request(app)
+      .patch(`/orders/${orderId}/status`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ status: "shipped" });
+    expect(again.status).toBe(409);
+
+    // Customers can't update status.
+    const forbidden = await request(app)
+      .patch(`/orders/${orderId}/status`)
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({ status: "shipped" });
+    expect(forbidden.status).toBe(403);
+  });
+
+  it("lets the owner cancel a pending order but blocks non-owners", async () => {
+    const adminToken = await registerAdmin("canceladmin@example.com");
+    const ownerToken = await register("cancelowner@example.com");
+    const intruderToken = await register("cancelintruder@example.com");
+    const productId = await createProduct(adminToken);
+    const created = await cartCheckout(ownerToken, productId);
+    const orderId = created.body.msg.createdOrder._id;
+
+    // A different user can neither read nor cancel the order.
     const read = await request(app)
       .get(`/orders/${orderId}`)
       .set("Authorization", `Bearer ${intruderToken}`);
     expect(read.status).toBe(403);
 
-    const del = await request(app)
-      .delete(`/orders/${orderId}`)
+    const intruderCancel = await request(app)
+      .post(`/orders/${orderId}/cancel`)
       .set("Authorization", `Bearer ${intruderToken}`);
-    expect(del.status).toBe(403);
+    expect(intruderCancel.status).toBe(403);
 
-    // Intruder's own order list is empty
-    const list = await request(app)
-      .get("/orders")
-      .set("Authorization", `Bearer ${intruderToken}`);
-    expect(list.body.msg.total).toBe(0);
-
-    // Owner can delete their own order
-    const ownerDel = await request(app)
-      .delete(`/orders/${orderId}`)
+    const cancel = await request(app)
+      .post(`/orders/${orderId}/cancel`)
       .set("Authorization", `Bearer ${ownerToken}`);
-    expect(ownerDel.status).toBe(200);
+    expect(cancel.status).toBe(200);
+    expect(cancel.body.msg.order.status).toBe("cancelled");
+
+    // Can't cancel again once it's no longer pending.
+    const twice = await request(app)
+      .post(`/orders/${orderId}/cancel`)
+      .set("Authorization", `Bearer ${ownerToken}`);
+    expect(twice.status).toBe(409);
+  });
+
+  it("scopes order listing to the caller, with admin ?scope=all", async () => {
+    const adminToken = await registerAdmin("listadmin@example.com");
+    const customerToken = await register("listcust@example.com");
+    const productId = await createProduct(adminToken);
+    await cartCheckout(customerToken, productId);
+
+    const mine = await request(app)
+      .get("/orders")
+      .set("Authorization", `Bearer ${customerToken}`);
+    expect(mine.body.msg.total).toBe(1);
+
+    // Admin's own list doesn't include the customer's order...
+    const adminOwn = await request(app)
+      .get("/orders")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(adminOwn.body.msg.total).toBe(0);
+
+    // ...but ?scope=all does.
+    const adminAll = await request(app)
+      .get("/orders?scope=all")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(adminAll.body.msg.total).toBe(1);
   });
 });
