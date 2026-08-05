@@ -1,17 +1,65 @@
+const crypto = require("crypto");
 const Models = require("../models");
 const Utils = require("../utils");
 const Config = require("../config");
 const Middlewares = require("../middlewares");
 
+// Fields the list endpoint is allowed to sort by, mapped to Mongo sort specs.
+const SORT_OPTIONS = {
+  newest: { createdAt: -1 },
+  oldest: { createdAt: 1 },
+  price_asc: { price: 1 },
+  price_desc: { price: -1 },
+  name: { name: 1 },
+};
+
+// Produce a slug that is unique across products by appending a short random
+// suffix when the name-derived slug is already taken.
+async function uniqueProductSlug(name) {
+  const base = Utils.slugify(name);
+  const exists = await Models.Product.exists({ slug: base });
+  return exists ? `${base}-${crypto.randomBytes(3).toString("hex")}` : base;
+}
+
 exports.product_get = Middlewares.CatchAsync(async (req, res) => {
   const { page, limit, skip } = Utils.getPagination(req.query);
+  const { search, category, brand, minPrice, maxPrice, status, sort } =
+    req.query;
+
+  const filter = {};
+
+  // Public listing shows active products only; pass ?status=draft|all to widen.
+  if (status === "all") {
+    // no status constraint
+  } else if (status === "draft" || status === "active") {
+    filter.status = status;
+  } else {
+    filter.status = "active";
+  }
+
+  if (search) {
+    filter.name = { $regex: String(search).trim(), $options: "i" };
+  }
+  if (category) filter.category = category;
+  if (brand) filter.brand = brand;
+
+  if (minPrice !== undefined || maxPrice !== undefined) {
+    filter.price = {};
+    if (minPrice !== undefined) filter.price.$gte = Number(minPrice);
+    if (maxPrice !== undefined) filter.price.$lte = Number(maxPrice);
+  }
+
+  const sortSpec = SORT_OPTIONS[sort] || SORT_OPTIONS.newest;
 
   const [products, total] = await Promise.all([
-    Models.Product.find()
-      .select("name price _id productImg")
+    Models.Product.find(filter)
+      .select("name price _id productImg slug status category brand tags")
+      .populate("category", "name slug")
+      .populate("brand", "name slug")
+      .sort(sortSpec)
       .skip(skip)
       .limit(limit),
-    Models.Product.countDocuments(),
+    Models.Product.countDocuments(filter),
   ]);
 
   const response = {
@@ -19,28 +67,48 @@ exports.product_get = Middlewares.CatchAsync(async (req, res) => {
     total,
     page,
     limit,
-    products: products.map((doc) => {
-      return {
-        name: doc.name,
-        price: doc.price,
-        id: doc._id,
-        productImg: doc.productImg,
-        request: {
-          type: "GET",
-          url: `${Config.baseUrl}/products/` + doc._id,
-        },
-      };
-    }),
+    products: products.map((doc) => ({
+      id: doc._id,
+      name: doc.name,
+      slug: doc.slug,
+      price: doc.price,
+      status: doc.status,
+      productImg: doc.productImg,
+      category: doc.category,
+      brand: doc.brand,
+      tags: doc.tags,
+      request: {
+        type: "GET",
+        url: `${Config.baseUrl}/products/` + doc._id,
+      },
+    })),
   };
 
   return Utils.Response.send(res, Utils.Response.success(response));
 });
 
-exports.product_post = Middlewares.CatchAsync(async (req, res) => {
-  const { name, price } = req.body;
+exports.product_post = Middlewares.CatchAsync(async (req, res, next) => {
+  const { name, price, description, category, brand, tags, status } = req.body;
   const productImg = req.file ? req.file.path : undefined;
 
-  const product = await Models.Product.create({ name, price, productImg });
+  if (category && !(await Models.Category.exists({ _id: category }))) {
+    return next(new Utils.AppError("Category does not exist", 400));
+  }
+  if (brand && !(await Models.Brand.exists({ _id: brand }))) {
+    return next(new Utils.AppError("Brand does not exist", 400));
+  }
+
+  const product = await Models.Product.create({
+    name,
+    slug: await uniqueProductSlug(name),
+    price,
+    description,
+    productImg,
+    category: category || null,
+    brand: brand || null,
+    tags,
+    status,
+  });
 
   const newProduct = {
     product,
@@ -57,7 +125,9 @@ exports.product_get_description = Middlewares.CatchAsync(
   async (req, res, next) => {
     const { productID } = req.params;
 
-    const product = await Models.Product.findById(productID);
+    const product = await Models.Product.findById(productID)
+      .populate("category", "name slug")
+      .populate("brand", "name slug");
     if (!product) {
       return next(new Utils.AppError("No valid entry found with the ID", 404));
     }
@@ -71,7 +141,27 @@ exports.product_update = Middlewares.CatchAsync(async (req, res, next) => {
   if (!product) {
     return next(new Utils.AppError("No product found with the id!", 404));
   }
-  await Models.Product.updateOne({ _id: productID }, { $set: req.body });
+
+  const update = { ...req.body };
+
+  if (
+    update.category &&
+    !(await Models.Category.exists({ _id: update.category }))
+  ) {
+    return next(new Utils.AppError("Category does not exist", 400));
+  }
+  if (update.brand && !(await Models.Brand.exists({ _id: update.brand }))) {
+    return next(new Utils.AppError("Brand does not exist", 400));
+  }
+  if (update.name) {
+    update.slug = await uniqueProductSlug(update.name);
+  }
+
+  if (Object.keys(update).length === 0) {
+    return next(new Utils.AppError("No fields provided to update", 400));
+  }
+
+  await Models.Product.updateOne({ _id: productID }, { $set: update });
   return Utils.Response.send(
     res,
     Utils.Response.success({

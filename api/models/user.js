@@ -10,6 +10,13 @@ const userSchema = mongoose.Schema(
         /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/,
     },
     password: { type: String, required: true },
+    // Role drives authorization: "admin" may manage the catalog, "customer"
+    // is the default for anyone who signs up.
+    role: {
+      type: String,
+      enum: ["customer", "admin"],
+      default: "customer",
+    },
   },
   { timestamps: true }
 );

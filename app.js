@@ -43,6 +43,8 @@ app.get("/", (_req, res) => {
 
 //Routes
 app.use("/products", Routes.Product);
+app.use("/categories", Routes.Category);
+app.use("/brands", Routes.Brand);
 app.use("/orders", Routes.Order);
 app.use("/users", Routes.User);
 

@@ -31,6 +31,12 @@ describe("smoke: app boots and routes are wired", () => {
     expect(res.body.msg).toBe("Auth Failed");
   });
 
+  it("POST /categories is protected — 401 when no token is supplied", async () => {
+    const res = await request(app).post("/categories").send({ name: "X" });
+    expect(res.status).toBe(401);
+    expect(res.body.msg).toBe("Auth Failed");
+  });
+
   it("unknown routes return 404", async () => {
     const res = await request(app).get("/does-not-exist");
     expect(res.status).toBe(404);

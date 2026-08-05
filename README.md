@@ -1,10 +1,13 @@
 # Rest-Shop API
 
-A REST API for products, orders, and users, built with Node.js, Express, and MongoDB (Mongoose). Supports user signup/login with JWT auth, product management with image upload, and per-user orders.
+A REST API for a product catalog, orders, and users, built with Node.js, Express, and MongoDB (Mongoose). Supports user signup/login with JWT auth, role-based catalog management, categories and brands, product search/filtering with image upload, and per-user orders.
 
 ## Features
 
 - JWT authentication with hashed passwords (bcrypt)
+- Role-based access control (customer/admin); catalog writes are admin-only
+- Product catalog with categories, brands, tags, slugs, and draft/active status
+- Product search, price/category/brand filtering, and sorting
 - Request validation (Zod) and centralized error handling with accurate HTTP status codes
 - Per-user order ownership and authorization
 - Security: Helmet, CORS allowlist, rate limiting, NoSQL-injection sanitization
@@ -52,22 +55,44 @@ Interactive Swagger UI is served at **`/docs`**, and the raw OpenAPI spec at **`
 
 ### Endpoints
 
-| Method | Path                   | Auth   | Description                          |
-| ------ | ---------------------- | ------ | ------------------------------------ |
-| POST   | `/users/signup`        | –      | Register a user                      |
-| POST   | `/users/login`         | –      | Log in, returns a JWT                |
-| DELETE | `/users/:userID`       | Bearer | Delete your own account              |
-| GET    | `/products`            | –      | List products (`?page`, `?limit`)    |
-| POST   | `/products`            | Bearer | Create a product (multipart)         |
-| GET    | `/products/:productID` | –      | Get a product                        |
-| PATCH  | `/products/:productID` | Bearer | Update a product                     |
-| DELETE | `/products/:productID` | Bearer | Delete a product                     |
-| GET    | `/orders`              | Bearer | List your orders (`?page`, `?limit`) |
-| POST   | `/orders`              | Bearer | Place an order                       |
-| GET    | `/orders/:orderID`     | Bearer | Get one of your orders               |
-| DELETE | `/orders/:orderID`     | Bearer | Delete one of your orders            |
+| Method | Path                      | Auth   | Description                          |
+| ------ | ------------------------- | ------ | ------------------------------------ |
+| POST   | `/users/signup`           | –      | Register a user (always a customer)  |
+| POST   | `/users/login`            | –      | Log in, returns a JWT                |
+| DELETE | `/users/:userID`          | Bearer | Delete your own account              |
+| GET    | `/products`               | –      | List/search products (see below)     |
+| POST   | `/products`               | Admin  | Create a product (multipart)         |
+| GET    | `/products/:productID`    | –      | Get a product                        |
+| PATCH  | `/products/:productID`    | Admin  | Update a product                     |
+| DELETE | `/products/:productID`    | Admin  | Delete a product                     |
+| GET    | `/categories`             | –      | List categories (`?parent`)          |
+| POST   | `/categories`             | Admin  | Create a category                    |
+| GET    | `/categories/:categoryID` | –      | Get a category                       |
+| PATCH  | `/categories/:categoryID` | Admin  | Update a category                    |
+| DELETE | `/categories/:categoryID` | Admin  | Delete a category                    |
+| GET    | `/brands`                 | –      | List brands                          |
+| POST   | `/brands`                 | Admin  | Create a brand                       |
+| GET    | `/brands/:brandID`        | –      | Get a brand                          |
+| PATCH  | `/brands/:brandID`        | Admin  | Update a brand                       |
+| DELETE | `/brands/:brandID`        | Admin  | Delete a brand                       |
+| GET    | `/orders`                 | Bearer | List your orders (`?page`, `?limit`) |
+| POST   | `/orders`                 | Bearer | Place an order                       |
+| GET    | `/orders/:orderID`        | Bearer | Get one of your orders               |
+| DELETE | `/orders/:orderID`        | Bearer | Delete one of your orders            |
 
 Send the token as `Authorization: Bearer <token>`.
+
+**Product listing** supports `?page`, `?limit`, `?search`, `?category=<id>`, `?brand=<id>`, `?minPrice`, `?maxPrice`, `?status=active|draft|all` (default `active`), and `?sort=newest|oldest|price_asc|price_desc|name`.
+
+### Roles
+
+Signup always creates a `customer`. Managing the catalog (products, categories, brands) requires an `admin`. Provision the first admin with:
+
+```bash
+ADMIN_EMAIL=admin@example.com ADMIN_PASSWORD=supersecret pnpm seed:admin
+```
+
+This creates the admin (or promotes the user if the email already exists). The role is embedded in the JWT at login, so re-login after a role change.
 
 ## Testing
 
@@ -96,7 +121,7 @@ api/
   utils/         # response envelope, logger, pagination, helpers
   validators/    # Zod schemas
 app.js           # app wiring + server startup
-scripts/         # smoke test
+scripts/         # smoke test + admin seed
 tests/           # Jest tests
 ```
 

@@ -8,7 +8,7 @@ const openapi = {
     title: "Rest-Shop API",
     version: "1.0.0",
     description:
-      "REST API for products, orders, and users. Most write endpoints require a Bearer JWT obtained from POST /users/login.",
+      "REST API for products, categories, brands, orders, and users. Most write endpoints require a Bearer JWT obtained from POST /users/login. Catalog management (products, categories, brands) requires an admin role.",
   },
   servers: [{ url: Config.baseUrl }],
   components: {
@@ -40,6 +40,26 @@ const openapi = {
             example: "user@example.com",
           },
           password: { type: "string", minLength: 8, example: "supersecret" },
+        },
+      },
+      CategoryInput: {
+        type: "object",
+        required: ["name"],
+        properties: {
+          name: { type: "string", example: "Electronics" },
+          description: { type: "string", example: "Phones, laptops, and more" },
+          parent: {
+            type: "string",
+            description: "Parent category id (for sub-categories)",
+          },
+        },
+      },
+      BrandInput: {
+        type: "object",
+        required: ["name"],
+        properties: {
+          name: { type: "string", example: "Acme" },
+          description: { type: "string", example: "Acme Corp products" },
         },
       },
     },
@@ -107,7 +127,7 @@ const openapi = {
     "/products": {
       get: {
         tags: ["Products"],
-        summary: "List products (paginated)",
+        summary: "List products (paginated, searchable, filterable)",
         parameters: [
           {
             name: "page",
@@ -119,12 +139,47 @@ const openapi = {
             in: "query",
             schema: { type: "integer", default: 20, maximum: 100 },
           },
+          {
+            name: "search",
+            in: "query",
+            description: "Case-insensitive match on product name",
+            schema: { type: "string" },
+          },
+          {
+            name: "category",
+            in: "query",
+            description: "Filter by category id",
+            schema: { type: "string" },
+          },
+          {
+            name: "brand",
+            in: "query",
+            description: "Filter by brand id",
+            schema: { type: "string" },
+          },
+          { name: "minPrice", in: "query", schema: { type: "number" } },
+          { name: "maxPrice", in: "query", schema: { type: "number" } },
+          {
+            name: "status",
+            in: "query",
+            description: "Defaults to active; use draft or all",
+            schema: { type: "string", enum: ["active", "draft", "all"] },
+          },
+          {
+            name: "sort",
+            in: "query",
+            schema: {
+              type: "string",
+              enum: ["newest", "oldest", "price_asc", "price_desc", "name"],
+              default: "newest",
+            },
+          },
         ],
         responses: { 200: { description: "Paginated list" } },
       },
       post: {
         tags: ["Products"],
-        summary: "Create a product",
+        summary: "Create a product (admin only)",
         security: [{ bearerAuth: [] }],
         requestBody: {
           required: true,
@@ -136,6 +191,14 @@ const openapi = {
                 properties: {
                   name: { type: "string" },
                   price: { type: "number" },
+                  description: { type: "string" },
+                  category: { type: "string", description: "Category id" },
+                  brand: { type: "string", description: "Brand id" },
+                  tags: {
+                    type: "string",
+                    description: "Comma-separated tags",
+                  },
+                  status: { type: "string", enum: ["active", "draft"] },
                   productImg: { type: "string", format: "binary" },
                 },
               },
@@ -146,6 +209,7 @@ const openapi = {
           201: { description: "Created" },
           400: { description: "Validation error" },
           401: { description: "Not authenticated" },
+          403: { description: "Not an admin" },
         },
       },
     },
@@ -168,7 +232,7 @@ const openapi = {
       },
       patch: {
         tags: ["Products"],
-        summary: "Update a product",
+        summary: "Update a product (admin only)",
         security: [{ bearerAuth: [] }],
         parameters: [
           {
@@ -181,12 +245,13 @@ const openapi = {
         responses: {
           200: { description: "Updated" },
           401: { description: "Not authenticated" },
+          403: { description: "Not an admin" },
           404: { description: "Not found" },
         },
       },
       delete: {
         tags: ["Products"],
-        summary: "Delete a product",
+        summary: "Delete a product (admin only)",
         security: [{ bearerAuth: [] }],
         parameters: [
           {
@@ -199,6 +264,218 @@ const openapi = {
         responses: {
           200: { description: "Deleted" },
           401: { description: "Not authenticated" },
+          403: { description: "Not an admin" },
+        },
+      },
+    },
+    "/categories": {
+      get: {
+        tags: ["Categories"],
+        summary: "List categories (paginated)",
+        parameters: [
+          {
+            name: "page",
+            in: "query",
+            schema: { type: "integer", default: 1 },
+          },
+          {
+            name: "limit",
+            in: "query",
+            schema: { type: "integer", default: 20, maximum: 100 },
+          },
+          {
+            name: "parent",
+            in: "query",
+            description: "Filter by parent category id",
+            schema: { type: "string" },
+          },
+        ],
+        responses: { 200: { description: "Paginated list" } },
+      },
+      post: {
+        tags: ["Categories"],
+        summary: "Create a category (admin only)",
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/CategoryInput" },
+            },
+          },
+        },
+        responses: {
+          201: { description: "Created" },
+          400: { description: "Validation error" },
+          401: { description: "Not authenticated" },
+          403: { description: "Not an admin" },
+          409: { description: "Category name already exists" },
+        },
+      },
+    },
+    "/categories/{categoryID}": {
+      get: {
+        tags: ["Categories"],
+        summary: "Get a category",
+        parameters: [
+          {
+            name: "categoryID",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        responses: {
+          200: { description: "Category" },
+          404: { description: "Not found" },
+        },
+      },
+      patch: {
+        tags: ["Categories"],
+        summary: "Update a category (admin only)",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: "categoryID",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        requestBody: {
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/CategoryInput" },
+            },
+          },
+        },
+        responses: {
+          200: { description: "Updated" },
+          401: { description: "Not authenticated" },
+          403: { description: "Not an admin" },
+          404: { description: "Not found" },
+        },
+      },
+      delete: {
+        tags: ["Categories"],
+        summary: "Delete a category (admin only)",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: "categoryID",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        responses: {
+          200: { description: "Deleted" },
+          401: { description: "Not authenticated" },
+          403: { description: "Not an admin" },
+          404: { description: "Not found" },
+          409: { description: "Has sub-categories" },
+        },
+      },
+    },
+    "/brands": {
+      get: {
+        tags: ["Brands"],
+        summary: "List brands (paginated)",
+        parameters: [
+          {
+            name: "page",
+            in: "query",
+            schema: { type: "integer", default: 1 },
+          },
+          {
+            name: "limit",
+            in: "query",
+            schema: { type: "integer", default: 20, maximum: 100 },
+          },
+        ],
+        responses: { 200: { description: "Paginated list" } },
+      },
+      post: {
+        tags: ["Brands"],
+        summary: "Create a brand (admin only)",
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/BrandInput" },
+            },
+          },
+        },
+        responses: {
+          201: { description: "Created" },
+          400: { description: "Validation error" },
+          401: { description: "Not authenticated" },
+          403: { description: "Not an admin" },
+          409: { description: "Brand name already exists" },
+        },
+      },
+    },
+    "/brands/{brandID}": {
+      get: {
+        tags: ["Brands"],
+        summary: "Get a brand",
+        parameters: [
+          {
+            name: "brandID",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        responses: {
+          200: { description: "Brand" },
+          404: { description: "Not found" },
+        },
+      },
+      patch: {
+        tags: ["Brands"],
+        summary: "Update a brand (admin only)",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: "brandID",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        requestBody: {
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/BrandInput" },
+            },
+          },
+        },
+        responses: {
+          200: { description: "Updated" },
+          401: { description: "Not authenticated" },
+          403: { description: "Not an admin" },
+          404: { description: "Not found" },
+        },
+      },
+      delete: {
+        tags: ["Brands"],
+        summary: "Delete a brand (admin only)",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: "brandID",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        responses: {
+          200: { description: "Deleted" },
+          401: { description: "Not authenticated" },
+          403: { description: "Not an admin" },
+          404: { description: "Not found" },
         },
       },
     },
