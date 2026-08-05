@@ -9,6 +9,7 @@ A REST API for a product catalog, shopping cart, and orders, built with Node.js,
 - Product catalog with categories, brands, tags, slugs, and draft/active status
 - Product search, price/category/brand filtering, and sorting
 - Per-user shopping cart with live pricing and subtotal
+- Inventory tracking with stock reservation at checkout to prevent overselling, plus a low-stock filter
 - Checkout into multi-line orders with price snapshots and a status lifecycle (pending → paid → processing → shipped → delivered, plus cancelled)
 - Request validation (Zod) and centralized error handling with accurate HTTP status codes
 - Per-user order ownership and authorization
@@ -57,42 +58,45 @@ Interactive Swagger UI is served at **`/docs`**, and the raw OpenAPI spec at **`
 
 ### Endpoints
 
-| Method | Path                      | Auth   | Description                           |
-| ------ | ------------------------- | ------ | ------------------------------------- |
-| POST   | `/users/signup`           | –      | Register a user (always a customer)   |
-| POST   | `/users/login`            | –      | Log in, returns a JWT                 |
-| DELETE | `/users/:userID`          | Bearer | Delete your own account               |
-| GET    | `/products`               | –      | List/search products (see below)      |
-| POST   | `/products`               | Admin  | Create a product (multipart)          |
-| GET    | `/products/:productID`    | –      | Get a product                         |
-| PATCH  | `/products/:productID`    | Admin  | Update a product                      |
-| DELETE | `/products/:productID`    | Admin  | Delete a product                      |
-| GET    | `/categories`             | –      | List categories (`?parent`)           |
-| POST   | `/categories`             | Admin  | Create a category                     |
-| GET    | `/categories/:categoryID` | –      | Get a category                        |
-| PATCH  | `/categories/:categoryID` | Admin  | Update a category                     |
-| DELETE | `/categories/:categoryID` | Admin  | Delete a category                     |
-| GET    | `/brands`                 | –      | List brands                           |
-| POST   | `/brands`                 | Admin  | Create a brand                        |
-| GET    | `/brands/:brandID`        | –      | Get a brand                           |
-| PATCH  | `/brands/:brandID`        | Admin  | Update a brand                        |
-| DELETE | `/brands/:brandID`        | Admin  | Delete a brand                        |
-| GET    | `/cart`                   | Bearer | Get your cart (priced, with subtotal) |
-| POST   | `/cart/items`             | Bearer | Add an item (merges quantity)         |
-| PATCH  | `/cart/items/:productID`  | Bearer | Set an item's quantity                |
-| DELETE | `/cart/items/:productID`  | Bearer | Remove an item                        |
-| DELETE | `/cart`                   | Bearer | Empty the cart                        |
-| GET    | `/orders`                 | Bearer | List orders (`?scope=all` for admin)  |
-| POST   | `/orders`                 | Bearer | Checkout — order from your cart       |
-| GET    | `/orders/:orderID`        | Bearer | Get an order (owner or admin)         |
-| PATCH  | `/orders/:orderID/status` | Admin  | Update order status                   |
-| POST   | `/orders/:orderID/cancel` | Bearer | Cancel your own pending order         |
+| Method | Path                         | Auth   | Description                           |
+| ------ | ---------------------------- | ------ | ------------------------------------- |
+| POST   | `/users/signup`              | –      | Register a user (always a customer)   |
+| POST   | `/users/login`               | –      | Log in, returns a JWT                 |
+| DELETE | `/users/:userID`             | Bearer | Delete your own account               |
+| GET    | `/products`                  | –      | List/search products (see below)      |
+| POST   | `/products`                  | Admin  | Create a product (multipart)          |
+| GET    | `/products/:productID`       | –      | Get a product                         |
+| PATCH  | `/products/:productID`       | Admin  | Update a product                      |
+| PATCH  | `/products/:productID/stock` | Admin  | Set available stock                   |
+| DELETE | `/products/:productID`       | Admin  | Delete a product                      |
+| GET    | `/categories`                | –      | List categories (`?parent`)           |
+| POST   | `/categories`                | Admin  | Create a category                     |
+| GET    | `/categories/:categoryID`    | –      | Get a category                        |
+| PATCH  | `/categories/:categoryID`    | Admin  | Update a category                     |
+| DELETE | `/categories/:categoryID`    | Admin  | Delete a category                     |
+| GET    | `/brands`                    | –      | List brands                           |
+| POST   | `/brands`                    | Admin  | Create a brand                        |
+| GET    | `/brands/:brandID`           | –      | Get a brand                           |
+| PATCH  | `/brands/:brandID`           | Admin  | Update a brand                        |
+| DELETE | `/brands/:brandID`           | Admin  | Delete a brand                        |
+| GET    | `/cart`                      | Bearer | Get your cart (priced, with subtotal) |
+| POST   | `/cart/items`                | Bearer | Add an item (merges quantity)         |
+| PATCH  | `/cart/items/:productID`     | Bearer | Set an item's quantity                |
+| DELETE | `/cart/items/:productID`     | Bearer | Remove an item                        |
+| DELETE | `/cart`                      | Bearer | Empty the cart                        |
+| GET    | `/orders`                    | Bearer | List orders (`?scope=all` for admin)  |
+| POST   | `/orders`                    | Bearer | Checkout — order from your cart       |
+| GET    | `/orders/:orderID`           | Bearer | Get an order (owner or admin)         |
+| PATCH  | `/orders/:orderID/status`    | Admin  | Update order status                   |
+| POST   | `/orders/:orderID/cancel`    | Bearer | Cancel your own pending order         |
 
 Send the token as `Authorization: Bearer <token>`.
 
 **Ordering flow:** add products to the cart (`POST /cart/items`), then check out with `POST /orders`, which snapshots current prices into a new `pending` order and empties the cart. Admins move orders through the lifecycle via `PATCH /orders/:orderID/status`; owners can cancel while still `pending`.
 
-**Product listing** supports `?page`, `?limit`, `?search`, `?category=<id>`, `?brand=<id>`, `?minPrice`, `?maxPrice`, `?status=active|draft|all` (default `active`), and `?sort=newest|oldest|price_asc|price_desc|name`.
+**Product listing** supports `?page`, `?limit`, `?search`, `?category=<id>`, `?brand=<id>`, `?minPrice`, `?maxPrice`, `?status=active|draft|all` (default `active`), `?sort=newest|oldest|price_asc|price_desc|name`, and `?lowStock=true` (products at/below their threshold).
+
+**Inventory:** each product tracks `stock.available` (sellable) and `stock.reserved` (held by pending orders). Set the initial `stock` when creating a product; adjust later via `PATCH /products/:productID/stock`. Checkout atomically moves units from available to reserved and refuses to oversell; cancelling a pending order returns them to available, and delivery consumes them.
 
 ### Roles
 
@@ -128,6 +132,7 @@ api/
   middlewares/   # auth, validation, error handling, rate limiting
   models/        # Mongoose schemas
   routes/        # Express routers
+  services/      # domain logic (inventory reservations)
   utils/         # response envelope, logger, pagination, helpers
   validators/    # Zod schemas
 app.js           # app wiring + server startup

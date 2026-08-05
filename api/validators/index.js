@@ -24,6 +24,11 @@ const login = z.object({
   password: z.string().min(1, "Password is required"),
 });
 
+const nonNegativeInt = z.coerce
+  .number()
+  .int()
+  .nonnegative("Must be zero or a positive whole number");
+
 const productCreate = z.object({
   name: z.string().trim().min(1, "Name is required"),
   price: z.coerce.number().positive("Price must be a positive number"),
@@ -32,6 +37,8 @@ const productCreate = z.object({
   brand: objectId.optional(),
   tags,
   status: z.enum(["active", "draft"]).optional(),
+  stock: nonNegativeInt.optional(),
+  lowStockThreshold: nonNegativeInt.optional(),
 });
 
 const productUpdate = z
@@ -43,8 +50,15 @@ const productUpdate = z
     brand: objectId,
     tags,
     status: z.enum(["active", "draft"]),
+    lowStockThreshold: nonNegativeInt,
   })
   .partial();
+
+// Stock is adjusted through its own endpoint, not the generic product update,
+// so the reserved count is never overwritten.
+const productStockUpdate = z.object({
+  available: nonNegativeInt,
+});
 
 const categoryCreate = z.object({
   name: z.string().trim().min(1, "Name is required"),
@@ -79,6 +93,7 @@ module.exports = {
   login,
   productCreate,
   productUpdate,
+  productStockUpdate,
   categoryCreate,
   categoryUpdate,
   brandCreate,

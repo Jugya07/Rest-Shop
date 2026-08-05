@@ -1,6 +1,7 @@
 const Utils = require("../utils");
 const Models = require("../models");
 const Config = require("../config");
+const Services = require("../services");
 const Middlewares = require("../middlewares");
 
 exports.order_get = Middlewares.CatchAsync(async (req, res) => {
@@ -65,13 +66,27 @@ exports.order_post = Middlewares.CatchAsync(async (req, res, next) => {
 
   const { lines, subtotal } = Utils.priceCartItems(cart.items);
 
-  const order = await Models.Order.create({
-    user: req.userData.userID,
-    items: lines,
-    totals: { subtotal, grandTotal: subtotal },
-    status: "pending",
-    statusHistory: [{ status: "pending" }],
-  });
+  // Reserve stock before creating the order so we never oversell. This is
+  // atomic per product; on any shortfall it rolls itself back.
+  const stockError = await Services.Inventory.reserveStock(lines);
+  if (stockError) {
+    return next(stockError);
+  }
+
+  let order;
+  try {
+    order = await Models.Order.create({
+      user: req.userData.userID,
+      items: lines,
+      totals: { subtotal, grandTotal: subtotal },
+      status: "pending",
+      statusHistory: [{ status: "pending" }],
+    });
+  } catch (err) {
+    // Don't leave stock reserved for an order that failed to persist.
+    await Services.Inventory.releaseStock(lines);
+    throw err;
+  }
 
   cart.items = [];
   await cart.save();
@@ -110,6 +125,14 @@ exports.order_update_status = Middlewares.CatchAsync(async (req, res, next) => {
     return next(new Utils.AppError(`Order is already ${order.status}`, 409));
   }
 
+  // Settle the reservation as the order reaches a terminal state: cancelled
+  // returns units to sale, delivered consumes them.
+  if (status === "cancelled") {
+    await Services.Inventory.releaseStock(order.items);
+  } else if (status === "delivered") {
+    await Services.Inventory.consumeStock(order.items);
+  }
+
   order.status = status;
   order.statusHistory.push({ status });
   await order.save();
@@ -133,6 +156,9 @@ exports.order_cancel = Middlewares.CatchAsync(async (req, res, next) => {
       new Utils.AppError("Only pending orders can be cancelled", 409)
     );
   }
+
+  // A pending order still holds its reserved stock; return it to sale.
+  await Services.Inventory.releaseStock(order.items);
 
   order.status = "cancelled";
   order.statusHistory.push({ status: "cancelled" });

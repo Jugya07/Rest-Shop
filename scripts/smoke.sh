@@ -88,15 +88,19 @@ ADMIN_LOGIN=$(curl -s -X POST "$BASE/users/login" -H 'Content-Type: application/
   -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}")
 ADMIN_TOKEN=$(printf '%s' "$ADMIN_LOGIN" | field token)
 
-line "13) POST /products as admin  → 201, price coerced from string"
+line "13) POST /products as admin  → 201, price coerced, stock 100"
 show -X POST "$BASE/products" -H "Authorization: Bearer $ADMIN_TOKEN" \
-  -F "name=Coffee Mug" -F "price=12.50"
+  -F "name=Coffee Mug" -F "price=12.50" -F "stock=100"
 
 line "14) POST /products negative price (admin)  → 400 (validation)"
 show -X POST "$BASE/products" -H "Authorization: Bearer $ADMIN_TOKEN" \
   -F "name=Bad" -F "price=-5"
 
 PID=$(curl -s "$BASE/products" | field id)
+
+line "14b) PATCH /products/:id/stock (admin)  → 200, available set to 50"
+show -X PATCH "$BASE/products/$PID/stock" -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' -d '{"available":50}'
 
 line "15) POST /cart/items (customer)  → 201, item added"
 show -X POST "$BASE/cart/items" -H "Authorization: Bearer $TOKEN" \

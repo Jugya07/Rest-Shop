@@ -23,10 +23,23 @@ async function uniqueProductSlug(name) {
 
 exports.product_get = Middlewares.CatchAsync(async (req, res) => {
   const { page, limit, skip } = Utils.getPagination(req.query);
-  const { search, category, brand, minPrice, maxPrice, status, sort } =
-    req.query;
+  const {
+    search,
+    category,
+    brand,
+    minPrice,
+    maxPrice,
+    status,
+    sort,
+    lowStock,
+  } = req.query;
 
   const filter = {};
+
+  // Admin/reporting helper: only products at or below their low-stock threshold.
+  if (lowStock === "true") {
+    filter.$expr = { $lte: ["$stock.available", "$lowStockThreshold"] };
+  }
 
   // Public listing shows active products only; pass ?status=draft|all to widen.
   if (status === "all") {
@@ -53,7 +66,9 @@ exports.product_get = Middlewares.CatchAsync(async (req, res) => {
 
   const [products, total] = await Promise.all([
     Models.Product.find(filter)
-      .select("name price _id productImg slug status category brand tags")
+      .select(
+        "name price _id productImg slug status category brand tags stock lowStockThreshold"
+      )
       .populate("category", "name slug")
       .populate("brand", "name slug")
       .sort(sortSpec)
@@ -77,6 +92,7 @@ exports.product_get = Middlewares.CatchAsync(async (req, res) => {
       category: doc.category,
       brand: doc.brand,
       tags: doc.tags,
+      stock: doc.stock,
       request: {
         type: "GET",
         url: `${Config.baseUrl}/products/` + doc._id,
@@ -88,7 +104,17 @@ exports.product_get = Middlewares.CatchAsync(async (req, res) => {
 });
 
 exports.product_post = Middlewares.CatchAsync(async (req, res, next) => {
-  const { name, price, description, category, brand, tags, status } = req.body;
+  const {
+    name,
+    price,
+    description,
+    category,
+    brand,
+    tags,
+    status,
+    stock,
+    lowStockThreshold,
+  } = req.body;
   const productImg = req.file ? req.file.path : undefined;
 
   if (category && !(await Models.Category.exists({ _id: category }))) {
@@ -108,6 +134,8 @@ exports.product_post = Middlewares.CatchAsync(async (req, res, next) => {
     brand: brand || null,
     tags,
     status,
+    stock: { available: stock ?? 0, reserved: 0 },
+    lowStockThreshold,
   });
 
   const newProduct = {
@@ -170,6 +198,28 @@ exports.product_update = Middlewares.CatchAsync(async (req, res, next) => {
         url: `${Config.baseUrl}/products/` + productID,
       },
     })
+  );
+});
+
+// Admin restock: set the absolute available quantity, leaving reserved (held by
+// pending orders) untouched. Uses a dot-path $set so the reserved count and its
+// concurrent $inc updates are never clobbered.
+exports.product_set_stock = Middlewares.CatchAsync(async (req, res, next) => {
+  const { productID } = req.params;
+  const { available } = req.body;
+
+  const result = await Models.Product.findByIdAndUpdate(
+    productID,
+    { $set: { "stock.available": available } },
+    { new: true }
+  );
+  if (!result) {
+    return next(new Utils.AppError("No product found with the id!", 404));
+  }
+
+  return Utils.Response.send(
+    res,
+    Utils.Response.success({ id: result._id, stock: result.stock })
   );
 });
 

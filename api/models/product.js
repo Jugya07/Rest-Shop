@@ -44,6 +44,15 @@ const productSchema = mongoose.Schema(
       enum: ["active", "draft"],
       default: "active",
     },
+    // Inventory. `available` is the sellable count; `reserved` is held by
+    // pending orders. Both are adjusted through atomic $inc updates, never by
+    // reading-then-writing, so concurrent checkouts can't oversell.
+    stock: {
+      available: { type: Number, default: 0, min: 0 },
+      reserved: { type: Number, default: 0, min: 0 },
+    },
+    // When `available` falls to or below this, the product is "low stock".
+    lowStockThreshold: { type: Number, default: 0, min: 0 },
   },
   { timestamps: true }
 );
