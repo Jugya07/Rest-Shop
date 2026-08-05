@@ -37,6 +37,14 @@ const config = {
     authMax: Number(process.env.AUTH_RATE_LIMIT_MAX) || 20,
   },
   logLevel: process.env.LOG_LEVEL || (isTest ? "silent" : "info"),
+  currency: process.env.CURRENCY || "usd",
+  payment: {
+    // Which gateway adapter to use. Only "mock" ships today; a real adapter
+    // (Stripe/Razorpay) would expose the same interface.
+    provider: process.env.PAYMENT_PROVIDER || "mock",
+    // Shared secret the webhook endpoint checks. Set a strong value in prod.
+    webhookSecret: process.env.PAYMENT_WEBHOOK_SECRET || "whsec_test",
+  },
 };
 
 module.exports = config;
