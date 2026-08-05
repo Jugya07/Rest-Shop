@@ -46,6 +46,7 @@ app.use("/products", Routes.Product);
 app.use("/categories", Routes.Category);
 app.use("/brands", Routes.Brand);
 app.use("/cart", Routes.Cart);
+app.use("/coupons", Routes.Coupon);
 app.use("/orders", Routes.Order);
 app.use("/payments", Routes.Payment);
 app.use("/users", Routes.User);

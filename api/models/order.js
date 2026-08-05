@@ -43,8 +43,13 @@ const orderSchema = mongoose.Schema(
     },
     totals: {
       subtotal: { type: Number, required: true },
+      discount: { type: Number, default: 0 },
+      tax: { type: Number, default: 0 },
+      shipping: { type: Number, default: 0 },
       grandTotal: { type: Number, required: true },
     },
+    // Coupon applied at checkout, if any (snapshot for the order record).
+    couponCode: { type: String, default: null },
     status: {
       type: String,
       enum: ORDER_STATUSES,

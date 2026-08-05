@@ -1,13 +1,16 @@
 const Models = require("../models");
 const Utils = require("../utils");
+const Services = require("../services");
 const Middlewares = require("../middlewares");
+
+const PRODUCT_FIELDS = "name price status productImg";
 
 // Fetch the caller's cart (creating an empty one if needed) with its products
 // populated so lines can be priced live.
 async function getCart(userID) {
   let cart = await Models.Cart.findOne({ user: userID }).populate(
     "items.product",
-    "name price status productImg"
+    PRODUCT_FIELDS
   );
   if (!cart) {
     cart = await Models.Cart.create({ user: userID, items: [] });
@@ -15,17 +18,41 @@ async function getCart(userID) {
   return cart;
 }
 
-// Shape a cart document into a priced view for the response.
-function cartView(cart) {
+// Shape a cart into a priced view: live line prices, a re-validated coupon, and
+// the full totals breakdown (subtotal, discount, tax, shipping, grandTotal).
+async function cartView(cart) {
   const { lines, subtotal } = Utils.priceCartItems(cart.items);
-  return { count: lines.length, subtotal, items: lines };
+
+  let appliedCoupon = null;
+  let couponError = null;
+  if (cart.couponCode) {
+    const { coupon, error } = await Services.Coupons.findValidCoupon(
+      cart.couponCode,
+      subtotal
+    );
+    if (coupon) appliedCoupon = coupon;
+    else couponError = error ? error.message : null;
+  }
+
+  return {
+    count: lines.length,
+    items: lines,
+    couponCode: cart.couponCode || null,
+    coupon: appliedCoupon
+      ? {
+          code: appliedCoupon.code,
+          type: appliedCoupon.type,
+          value: appliedCoupon.value,
+        }
+      : null,
+    couponError,
+    totals: Utils.computeTotals(subtotal, appliedCoupon),
+  };
 }
 
-function sendCart(res, cart, status = 200) {
-  return Utils.Response.send(
-    res,
-    Utils.Response.success(cartView(cart), status)
-  );
+async function sendCart(res, cart, status = 200) {
+  const view = await cartView(cart);
+  return Utils.Response.send(res, Utils.Response.success(view, status));
 }
 
 exports.cart_get = Middlewares.CatchAsync(async (req, res) => {
@@ -60,7 +87,7 @@ exports.cart_add_item = Middlewares.CatchAsync(async (req, res, next) => {
   }
   await cart.save();
 
-  await cart.populate("items.product", "name price status productImg");
+  await cart.populate("items.product", PRODUCT_FIELDS);
   return sendCart(res, cart, 201);
 });
 
@@ -78,7 +105,7 @@ exports.cart_update_item = Middlewares.CatchAsync(async (req, res, next) => {
   item.quantity = quantity;
   await cart.save();
 
-  await cart.populate("items.product", "name price status productImg");
+  await cart.populate("items.product", PRODUCT_FIELDS);
   return sendCart(res, cart);
 });
 
@@ -91,13 +118,44 @@ exports.cart_remove_item = Middlewares.CatchAsync(async (req, res) => {
   );
   await cart.save();
 
-  await cart.populate("items.product", "name price status productImg");
+  await cart.populate("items.product", PRODUCT_FIELDS);
   return sendCart(res, cart);
 });
 
 exports.cart_clear = Middlewares.CatchAsync(async (req, res) => {
   const cart = await getCart(req.userData.userID);
   cart.items = [];
+  cart.couponCode = null;
   await cart.save();
+  return sendCart(res, cart);
+});
+
+exports.cart_apply_coupon = Middlewares.CatchAsync(async (req, res, next) => {
+  const { code } = req.body;
+
+  const cart = await getCart(req.userData.userID);
+  const { subtotal } = Utils.priceCartItems(cart.items);
+
+  const { coupon, error } = await Services.Coupons.findValidCoupon(
+    code,
+    subtotal
+  );
+  if (error) {
+    return next(error);
+  }
+
+  cart.couponCode = coupon.code;
+  await cart.save();
+
+  await cart.populate("items.product", PRODUCT_FIELDS);
+  return sendCart(res, cart);
+});
+
+exports.cart_remove_coupon = Middlewares.CatchAsync(async (req, res) => {
+  const cart = await getCart(req.userData.userID);
+  cart.couponCode = null;
+  await cart.save();
+
+  await cart.populate("items.product", PRODUCT_FIELDS);
   return sendCart(res, cart);
 });

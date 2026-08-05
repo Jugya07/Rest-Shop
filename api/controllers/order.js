@@ -66,6 +66,17 @@ exports.order_post = Middlewares.CatchAsync(async (req, res, next) => {
 
   const { lines, subtotal } = Utils.priceCartItems(cart.items);
 
+  // Re-validate any applied coupon against the final subtotal before charging.
+  const { coupon, error: couponError } = await Services.Coupons.findValidCoupon(
+    cart.couponCode,
+    subtotal
+  );
+  if (couponError) {
+    return next(couponError);
+  }
+
+  const totals = Utils.computeTotals(subtotal, coupon);
+
   // Reserve stock before creating the order so we never oversell. This is
   // atomic per product; on any shortfall it rolls itself back.
   const stockError = await Services.Inventory.reserveStock(lines);
@@ -73,12 +84,23 @@ exports.order_post = Middlewares.CatchAsync(async (req, res, next) => {
     return next(stockError);
   }
 
+  // Record the coupon redemption (guarded against its usage limit). If it lost
+  // a race for the last use, undo the reservation and reject.
+  if (coupon) {
+    const redeemed = await Services.Coupons.redeem(coupon);
+    if (!redeemed) {
+      await Services.Inventory.releaseStock(lines);
+      return next(new Utils.AppError("Coupon is no longer available", 409));
+    }
+  }
+
   let order;
   try {
     order = await Models.Order.create({
       user: req.userData.userID,
       items: lines,
-      totals: { subtotal, grandTotal: subtotal },
+      totals,
+      couponCode: coupon ? coupon.code : null,
       status: "pending",
       statusHistory: [{ status: "pending" }],
     });
@@ -89,6 +111,7 @@ exports.order_post = Middlewares.CatchAsync(async (req, res, next) => {
   }
 
   cart.items = [];
+  cart.couponCode = null;
   await cart.save();
 
   return Utils.Response.send(

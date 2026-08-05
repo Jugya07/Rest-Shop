@@ -7,6 +7,8 @@ const request = require("supertest");
 const mongoose = require("mongoose");
 const { MongoMemoryServer } = require("mongodb-memory-server");
 const app = require("../app");
+// Config is a plain mutable object; the tax/shipping suite tweaks it at runtime.
+const Config = require("../api/config");
 
 jest.setTimeout(120000);
 
@@ -277,20 +279,21 @@ describe("integration: cart", () => {
     expect(cart.status).toBe(200);
     expect(cart.body.msg.count).toBe(2);
     // (5 * 3) + (10 * 1) = 25
-    expect(cart.body.msg.subtotal).toBe(25);
+    expect(cart.body.msg.totals.subtotal).toBe(25);
+    expect(cart.body.msg.totals.grandTotal).toBe(25);
 
     // Update and remove.
     const updated = await request(app)
       .patch(`/cart/items/${a}`)
       .set("Authorization", `Bearer ${customerToken}`)
       .send({ quantity: 1 });
-    expect(updated.body.msg.subtotal).toBe(15);
+    expect(updated.body.msg.totals.subtotal).toBe(15);
 
     const removed = await request(app)
       .delete(`/cart/items/${b}`)
       .set("Authorization", `Bearer ${customerToken}`);
     expect(removed.body.msg.count).toBe(1);
-    expect(removed.body.msg.subtotal).toBe(5);
+    expect(removed.body.msg.totals.subtotal).toBe(5);
   });
 
   it("rejects adding a non-existent product", async () => {
@@ -762,5 +765,224 @@ describe("integration: payments and refunds", () => {
       .set("Authorization", `Bearer ${adminToken}`)
       .send({});
     expect(refund.status).toBe(409);
+  });
+});
+
+describe("integration: coupons and discounts", () => {
+  async function createCoupon(adminToken, body) {
+    return request(app)
+      .post("/coupons")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send(body);
+  }
+
+  async function addToCart(token, productId, quantity = 1) {
+    return request(app)
+      .post("/cart/items")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ productID: productId, quantity });
+  }
+
+  it("applies a percentage coupon and snapshots the discount on the order", async () => {
+    const adminToken = await registerAdmin("cpnadmin@example.com");
+    const customerToken = await register("cpncust@example.com");
+    const coupon = await createCoupon(adminToken, {
+      code: "save10",
+      type: "percentage",
+      value: 10,
+    });
+    expect(coupon.status).toBe(201);
+    expect(coupon.body.msg.code).toBe("SAVE10"); // uppercased
+    const couponId = coupon.body.msg._id;
+
+    const productId = await createProduct(adminToken, "Boxed", "50", 10);
+    await addToCart(customerToken, productId, 2); // subtotal 100
+
+    const applied = await request(app)
+      .post("/cart/coupon")
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({ code: "save10" });
+    expect(applied.status).toBe(200);
+    expect(applied.body.msg.totals.discount).toBe(10);
+    expect(applied.body.msg.totals.grandTotal).toBe(90);
+
+    const checkout = await request(app)
+      .post("/orders")
+      .set("Authorization", `Bearer ${customerToken}`);
+    const order = checkout.body.msg.createdOrder;
+    expect(order.totals.discount).toBe(10);
+    expect(order.totals.grandTotal).toBe(90);
+    expect(order.couponCode).toBe("SAVE10");
+
+    // Redemption was recorded.
+    const after = await request(app)
+      .get(`/coupons/${couponId}`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(after.body.msg.usedCount).toBe(1);
+
+    // Cart is cleared of items and coupon after checkout.
+    const cart = await request(app)
+      .get("/cart")
+      .set("Authorization", `Bearer ${customerToken}`);
+    expect(cart.body.msg.count).toBe(0);
+    expect(cart.body.msg.couponCode).toBeNull();
+  });
+
+  it("rejects a coupon below its minimum subtotal", async () => {
+    const adminToken = await registerAdmin("cpnadmin2@example.com");
+    const customerToken = await register("cpncust2@example.com");
+    await createCoupon(adminToken, {
+      code: "BIG",
+      type: "fixed",
+      value: 10,
+      minSubtotal: 100,
+    });
+    const productId = await createProduct(adminToken, "Cheap", "5", 10);
+    await addToCart(customerToken, productId, 1); // subtotal 5
+
+    const res = await request(app)
+      .post("/cart/coupon")
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({ code: "BIG" });
+    expect(res.status).toBe(400);
+    expect(res.body.msg).toMatch(/minimum subtotal/i);
+  });
+
+  it("rejects an unknown coupon code", async () => {
+    const customerToken = await register("cpncust3@example.com");
+    const res = await request(app)
+      .post("/cart/coupon")
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({ code: "NOPE" });
+    expect(res.status).toBe(404);
+  });
+
+  it("enforces a usage limit across customers", async () => {
+    const adminToken = await registerAdmin("cpnadmin4@example.com");
+    const first = await register("cpnfirst@example.com");
+    const second = await register("cpnsecond@example.com");
+    await createCoupon(adminToken, {
+      code: "ONCE",
+      type: "percentage",
+      value: 10,
+      usageLimit: 1,
+    });
+    const productId = await createProduct(adminToken, "Limited", "20", 10);
+
+    await addToCart(first, productId, 1);
+    await request(app)
+      .post("/cart/coupon")
+      .set("Authorization", `Bearer ${first}`)
+      .send({ code: "ONCE" });
+    const checkout = await request(app)
+      .post("/orders")
+      .set("Authorization", `Bearer ${first}`);
+    expect(checkout.status).toBe(201);
+
+    // The single use is now spent.
+    await addToCart(second, productId, 1);
+    const blocked = await request(app)
+      .post("/cart/coupon")
+      .set("Authorization", `Bearer ${second}`)
+      .send({ code: "ONCE" });
+    expect(blocked.status).toBe(400);
+    expect(blocked.body.msg).toMatch(/usage limit/i);
+  });
+
+  it("removes an applied coupon from the cart", async () => {
+    const adminToken = await registerAdmin("cpnadmin5@example.com");
+    const customerToken = await register("cpncust5@example.com");
+    await createCoupon(adminToken, {
+      code: "TENOFF",
+      type: "percentage",
+      value: 10,
+    });
+    const productId = await createProduct(adminToken, "Thing", "50", 10);
+    await addToCart(customerToken, productId, 1); // subtotal 50
+
+    await request(app)
+      .post("/cart/coupon")
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({ code: "TENOFF" });
+
+    const removed = await request(app)
+      .delete("/cart/coupon")
+      .set("Authorization", `Bearer ${customerToken}`);
+    expect(removed.body.msg.couponCode).toBeNull();
+    expect(removed.body.msg.totals.discount).toBe(0);
+    expect(removed.body.msg.totals.grandTotal).toBe(50);
+  });
+
+  it("requires admin to manage coupons and rejects >100% coupons", async () => {
+    const customerToken = await register("cpncust6@example.com");
+    const forbidden = await request(app)
+      .post("/coupons")
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({ code: "X", type: "fixed", value: 5 });
+    expect(forbidden.status).toBe(403);
+
+    const adminToken = await registerAdmin("cpnadmin6@example.com");
+    const tooBig = await request(app)
+      .post("/coupons")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ code: "HUGE", type: "percentage", value: 150 });
+    expect(tooBig.status).toBe(400);
+  });
+});
+
+describe("integration: tax and shipping", () => {
+  const original = {
+    taxRate: Config.taxRate,
+    fee: Config.shipping.fee,
+    freeOver: Config.shipping.freeOver,
+  };
+
+  beforeAll(() => {
+    Config.taxRate = 10; // 10%
+    Config.shipping.fee = 15;
+    Config.shipping.freeOver = 0;
+  });
+
+  afterAll(() => {
+    Config.taxRate = original.taxRate;
+    Config.shipping.fee = original.fee;
+    Config.shipping.freeOver = original.freeOver;
+  });
+
+  it("adds tax and a flat shipping fee at checkout", async () => {
+    const adminToken = await registerAdmin("taxadmin@example.com");
+    const customerToken = await register("taxcust@example.com");
+    const productId = await createProduct(adminToken, "Taxed", "100", 5);
+    await request(app)
+      .post("/cart/items")
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({ productID: productId, quantity: 1 });
+
+    const checkout = await request(app)
+      .post("/orders")
+      .set("Authorization", `Bearer ${customerToken}`);
+    const t = checkout.body.msg.createdOrder.totals;
+    expect(t.subtotal).toBe(100);
+    expect(t.tax).toBe(10); // 10% of 100
+    expect(t.shipping).toBe(15);
+    expect(t.grandTotal).toBe(125);
+  });
+
+  it("waives shipping over the free-shipping threshold", async () => {
+    Config.shipping.freeOver = 50;
+    const adminToken = await registerAdmin("taxadmin2@example.com");
+    const customerToken = await register("taxcust2@example.com");
+    const productId = await createProduct(adminToken, "FreeShip", "100", 5);
+    await request(app)
+      .post("/cart/items")
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({ productID: productId, quantity: 1 });
+
+    const checkout = await request(app)
+      .post("/orders")
+      .set("Authorization", `Bearer ${customerToken}`);
+    const t = checkout.body.msg.createdOrder.totals;
+    expect(t.shipping).toBe(0);
+    expect(t.grandTotal).toBe(110); // 100 + 10 tax, no shipping
   });
 });

@@ -8,7 +8,7 @@ const openapi = {
     title: "Rest-Shop API",
     version: "1.0.0",
     description:
-      "REST API for products, categories, brands, inventory, a per-user cart, orders, payments, and users. Most write endpoints require a Bearer JWT obtained from POST /users/login. Catalog and stock management require an admin role. Orders are created by checking out the cart (which reserves stock so products can't be oversold), then paid via a gateway payment intent confirmed by webhook; admins can refund.",
+      "REST API for products, categories, brands, inventory, a per-user cart, coupons, orders, payments, and users. Most write endpoints require a Bearer JWT obtained from POST /users/login. Catalog, stock, and coupon management require an admin role. Carts can apply coupon codes; checkout reserves stock and computes totals (discount, tax, shipping), then payment is confirmed by webhook and admins can refund.",
   },
   servers: [{ url: Config.baseUrl }],
   components: {
@@ -60,6 +60,19 @@ const openapi = {
         properties: {
           name: { type: "string", example: "Acme" },
           description: { type: "string", example: "Acme Corp products" },
+        },
+      },
+      CouponInput: {
+        type: "object",
+        required: ["code", "type", "value"],
+        properties: {
+          code: { type: "string", example: "SAVE10" },
+          type: { type: "string", enum: ["percentage", "fixed"] },
+          value: { type: "number", example: 10 },
+          minSubtotal: { type: "number", example: 50 },
+          expiresAt: { type: "string", format: "date-time" },
+          usageLimit: { type: "integer", example: 100 },
+          active: { type: "boolean", example: true },
         },
       },
     },
@@ -628,6 +641,147 @@ const openapi = {
         responses: {
           200: { description: "Updated cart" },
           401: { description: "Not authenticated" },
+        },
+      },
+    },
+    "/cart/coupon": {
+      post: {
+        tags: ["Cart"],
+        summary: "Apply a coupon code to your cart",
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["code"],
+                properties: { code: { type: "string" } },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: "Cart with the discount applied" },
+          400: { description: "Coupon not valid for this cart" },
+          401: { description: "Not authenticated" },
+          404: { description: "Unknown coupon code" },
+        },
+      },
+      delete: {
+        tags: ["Cart"],
+        summary: "Remove the applied coupon",
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: { description: "Updated cart" },
+          401: { description: "Not authenticated" },
+        },
+      },
+    },
+    "/coupons": {
+      get: {
+        tags: ["Coupons"],
+        summary: "List coupons (admin only, paginated)",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: "page",
+            in: "query",
+            schema: { type: "integer", default: 1 },
+          },
+          {
+            name: "limit",
+            in: "query",
+            schema: { type: "integer", default: 20, maximum: 100 },
+          },
+        ],
+        responses: {
+          200: { description: "Paginated list" },
+          401: { description: "Not authenticated" },
+          403: { description: "Not an admin" },
+        },
+      },
+      post: {
+        tags: ["Coupons"],
+        summary: "Create a coupon (admin only)",
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/CouponInput" },
+            },
+          },
+        },
+        responses: {
+          201: { description: "Created" },
+          400: { description: "Validation error" },
+          401: { description: "Not authenticated" },
+          403: { description: "Not an admin" },
+          409: { description: "Code already exists" },
+        },
+      },
+    },
+    "/coupons/{couponID}": {
+      get: {
+        tags: ["Coupons"],
+        summary: "Get a coupon (admin only)",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: "couponID",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        responses: {
+          200: { description: "Coupon" },
+          403: { description: "Not an admin" },
+          404: { description: "Not found" },
+        },
+      },
+      patch: {
+        tags: ["Coupons"],
+        summary: "Update a coupon (admin only)",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: "couponID",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        requestBody: {
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/CouponInput" },
+            },
+          },
+        },
+        responses: {
+          200: { description: "Updated" },
+          403: { description: "Not an admin" },
+          404: { description: "Not found" },
+        },
+      },
+      delete: {
+        tags: ["Coupons"],
+        summary: "Delete a coupon (admin only)",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: "couponID",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        responses: {
+          200: { description: "Deleted" },
+          403: { description: "Not an admin" },
+          404: { description: "Not found" },
         },
       },
     },

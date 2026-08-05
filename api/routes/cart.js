@@ -13,6 +13,13 @@ router.get("/", Controllers.Cart.cart_get);
 router.delete("/", Controllers.Cart.cart_clear);
 
 router.post(
+  "/coupon",
+  Middlewares.Validate(Utils.Validators.cartCoupon),
+  Controllers.Cart.cart_apply_coupon
+);
+router.delete("/coupon", Controllers.Cart.cart_remove_coupon);
+
+router.post(
   "/items",
   Middlewares.Validate(Utils.Validators.cartAddItem),
   Controllers.Cart.cart_add_item

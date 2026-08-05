@@ -6,7 +6,7 @@ const Validators = require("../validators");
 const Logger = require("./logger");
 const { getPagination } = require("./pagination");
 const slugify = require("./slugify");
-const { round2, priceCartItems } = require("./pricing");
+const { round2, priceCartItems, computeTotals } = require("./pricing");
 const OrderStatus = require("./orderStatus");
 
 module.exports = {
@@ -20,5 +20,6 @@ module.exports = {
   slugify,
   round2,
   priceCartItems,
+  computeTotals,
   OrderStatus,
 };
