@@ -1,4 +1,5 @@
 const { z } = require("zod");
+const { ADMIN_SETTABLE_STATUSES } = require("../utils/orderStatus");
 
 const objectId = z.string().regex(/^[0-9a-fA-F]{24}$/, "Must be a valid id");
 
@@ -60,9 +61,17 @@ const brandCreate = z.object({
 
 const brandUpdate = brandCreate.partial();
 
-const orderCreate = z.object({
+const cartAddItem = z.object({
   productID: objectId,
   quantity: z.coerce.number().int().positive().optional(),
+});
+
+const cartUpdateItem = z.object({
+  quantity: z.coerce.number().int().positive("Quantity must be at least 1"),
+});
+
+const orderStatusUpdate = z.object({
+  status: z.enum(ADMIN_SETTABLE_STATUSES),
 });
 
 module.exports = {
@@ -74,5 +83,7 @@ module.exports = {
   categoryUpdate,
   brandCreate,
   brandUpdate,
-  orderCreate,
+  cartAddItem,
+  cartUpdateItem,
+  orderStatusUpdate,
 };
