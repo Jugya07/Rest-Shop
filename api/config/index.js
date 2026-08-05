@@ -38,6 +38,15 @@ const config = {
   },
   logLevel: process.env.LOG_LEVEL || (isTest ? "silent" : "info"),
   currency: process.env.CURRENCY || "usd",
+  // Flat tax rate as a percentage (e.g. 8 = 8%), applied to the discounted
+  // subtotal at checkout. Per-region tax can replace this later.
+  taxRate: Number(process.env.TAX_RATE) || 0,
+  shipping: {
+    // Flat shipping fee added at checkout (0 = free shipping).
+    fee: Number(process.env.SHIPPING_FEE) || 0,
+    // If > 0, orders whose discounted subtotal reaches this ship free.
+    freeOver: Number(process.env.SHIPPING_FREE_OVER) || 0,
+  },
   payment: {
     // Which gateway adapter to use. Only "mock" ships today; a real adapter
     // (Stripe/Razorpay) would expose the same interface.

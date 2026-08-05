@@ -97,6 +97,22 @@ const paymentRefund = z.object({
   reason: z.string().trim().optional(),
 });
 
+const couponCreate = z.object({
+  code: z.string().trim().min(1, "Code is required"),
+  type: z.enum(["percentage", "fixed"]),
+  value: z.coerce.number().positive("Value must be a positive number"),
+  minSubtotal: nonNegativeInt.optional(),
+  expiresAt: z.coerce.date().optional(),
+  usageLimit: nonNegativeInt.optional(),
+  active: z.coerce.boolean().optional(),
+});
+
+const couponUpdate = couponCreate.partial();
+
+const cartCoupon = z.object({
+  code: z.string().trim().min(1, "Coupon code is required"),
+});
+
 module.exports = {
   signup,
   login,
@@ -112,4 +128,7 @@ module.exports = {
   orderStatusUpdate,
   paymentCreate,
   paymentRefund,
+  couponCreate,
+  couponUpdate,
+  cartCoupon,
 };

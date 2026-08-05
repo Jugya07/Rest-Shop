@@ -103,11 +103,20 @@ line "14b) PATCH /products/:id/stock (admin)  → 200, available set to 50"
 show -X PATCH "$BASE/products/$PID/stock" -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H 'Content-Type: application/json' -d '{"available":50}'
 
+line "14c) POST /coupons (admin)  → 201, 10% coupon SAVE10"
+show -X POST "$BASE/coupons" -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"code":"SAVE10","type":"percentage","value":10}'
+
 line "15) POST /cart/items (customer)  → 201, item added"
 show -X POST "$BASE/cart/items" -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d "{\"productID\":\"$PID\",\"quantity\":2}"
 
-line "16) GET /cart  → 200, priced with subtotal"
+line "15b) POST /cart/coupon (customer)  → 200, discount applied"
+show -X POST "$BASE/cart/coupon" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"code":"SAVE10"}'
+
+line "16) GET /cart  → 200, priced with subtotal/discount/grandTotal"
 show "$BASE/cart" -H "Authorization: Bearer $TOKEN"
 
 line "17) POST /orders (checkout)  → 201, order from cart"

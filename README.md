@@ -11,6 +11,7 @@ A REST API for a product catalog, shopping cart, and orders, built with Node.js,
 - Per-user shopping cart with live pricing and subtotal
 - Inventory tracking with stock reservation at checkout to prevent overselling, plus a low-stock filter
 - Checkout into multi-line orders with price snapshots and a status lifecycle (pending → paid → processing → shipped → delivered, plus cancelled/refunded)
+- Coupons (percentage/fixed, with minimums, expiry, and usage limits), plus configurable tax and shipping applied at checkout
 - Payments via a pluggable gateway (mock provider included): payment intents, signature-verified idempotent webhooks, and admin refunds
 - Request validation (Zod) and centralized error handling with accurate HTTP status codes
 - Per-user order ownership and authorization
@@ -53,6 +54,9 @@ On boot the app validates required environment variables, connects to MongoDB, t
 | `AUTH_RATE_LIMIT_MAX`    | no       | Max requests per 15 min on auth routes (default `20`)                    |
 | `LOG_LEVEL`              | no       | Pino log level (default `info`)                                          |
 | `CURRENCY`               | no       | Currency code for payments (default `usd`)                               |
+| `TAX_RATE`               | no       | Flat tax percentage applied at checkout (default `0`)                    |
+| `SHIPPING_FEE`           | no       | Flat shipping fee added at checkout (default `0`)                        |
+| `SHIPPING_FREE_OVER`     | no       | Free shipping when discounted subtotal reaches this (default `0` = off)  |
 | `PAYMENT_PROVIDER`       | no       | Payment gateway adapter (default `mock`)                                 |
 | `PAYMENT_WEBHOOK_SECRET` | no       | Secret the payment webhook checks (default `whsec_test`)                 |
 
@@ -88,6 +92,13 @@ Interactive Swagger UI is served at **`/docs`**, and the raw OpenAPI spec at **`
 | PATCH  | `/cart/items/:productID`      | Bearer | Set an item's quantity                |
 | DELETE | `/cart/items/:productID`      | Bearer | Remove an item                        |
 | DELETE | `/cart`                       | Bearer | Empty the cart                        |
+| POST   | `/cart/coupon`                | Bearer | Apply a coupon code                   |
+| DELETE | `/cart/coupon`                | Bearer | Remove the applied coupon             |
+| GET    | `/coupons`                    | Admin  | List coupons                          |
+| POST   | `/coupons`                    | Admin  | Create a coupon                       |
+| GET    | `/coupons/:couponID`          | Admin  | Get a coupon                          |
+| PATCH  | `/coupons/:couponID`          | Admin  | Update a coupon                       |
+| DELETE | `/coupons/:couponID`          | Admin  | Delete a coupon                       |
 | GET    | `/orders`                     | Bearer | List orders (`?scope=all` for admin)  |
 | POST   | `/orders`                     | Bearer | Checkout — order from your cart       |
 | GET    | `/orders/:orderID`            | Bearer | Get an order (owner or admin)         |
@@ -101,6 +112,8 @@ Interactive Swagger UI is served at **`/docs`**, and the raw OpenAPI spec at **`
 Send the token as `Authorization: Bearer <token>`.
 
 **Ordering flow:** add products to the cart (`POST /cart/items`), then check out with `POST /orders`, which snapshots current prices into a new `pending` order and empties the cart. Admins move orders through the lifecycle via `PATCH /orders/:orderID/status`; owners can cancel while still `pending`.
+
+**Discounts, tax & shipping:** apply a coupon with `POST /cart/coupon`; the cart and the resulting order carry a full `totals` breakdown (`subtotal`, `discount`, `tax`, `shipping`, `grandTotal`). Tax (`TAX_RATE`) and shipping (`SHIPPING_FEE`, free over `SHIPPING_FREE_OVER`) are flat and configurable; coupons are admin-managed under `/coupons`.
 
 **Payment flow:** create a payment intent with `POST /payments` for a pending order and complete it with the returned `clientSecret` via the gateway. The gateway then calls `POST /payments/webhook` (verified against `PAYMENT_WEBHOOK_SECRET`): `payment.succeeded` marks the order `paid`, `payment.failed` cancels it and releases stock. Admins refund with `POST /payments/:paymentID/refund`; a full refund marks the order `refunded` and returns any held stock. Only a mock provider ships today — swap `api/services/payments.js` for a real Stripe/Razorpay adapter with the same interface.
 
@@ -142,7 +155,7 @@ api/
   middlewares/   # auth, validation, error handling, rate limiting
   models/        # Mongoose schemas
   routes/        # Express routers
-  services/      # domain logic (inventory reservations)
+  services/      # domain logic (inventory, payments gateway, coupons)
   utils/         # response envelope, logger, pagination, helpers
   validators/    # Zod schemas
 app.js           # app wiring + server startup

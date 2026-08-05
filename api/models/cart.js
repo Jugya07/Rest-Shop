@@ -32,6 +32,13 @@ const cartSchema = mongoose.Schema(
       type: [cartItemSchema],
       default: [],
     },
+    // Optional applied coupon code (re-validated on read and at checkout).
+    couponCode: {
+      type: String,
+      default: null,
+      uppercase: true,
+      trim: true,
+    },
   },
   { timestamps: true }
 );
