@@ -8,7 +8,7 @@ const openapi = {
     title: "Rest-Shop API",
     version: "1.0.0",
     description:
-      "REST API for products, categories, brands, a per-user cart, orders, and users. Most write endpoints require a Bearer JWT obtained from POST /users/login. Catalog management (products, categories, brands) requires an admin role. Orders are created by checking out the cart.",
+      "REST API for products, categories, brands, inventory, a per-user cart, orders, and users. Most write endpoints require a Bearer JWT obtained from POST /users/login. Catalog and stock management require an admin role. Orders are created by checking out the cart, which reserves stock so products can't be oversold.",
   },
   servers: [{ url: Config.baseUrl }],
   components: {
@@ -174,8 +174,17 @@ const openapi = {
               default: "newest",
             },
           },
+          {
+            name: "lowStock",
+            in: "query",
+            description:
+              "true → only products at/below their low-stock threshold",
+            schema: { type: "boolean" },
+          },
         ],
-        responses: { 200: { description: "Paginated list" } },
+        responses: {
+          200: { description: "Paginated list (each product includes stock)" },
+        },
       },
       post: {
         tags: ["Products"],
@@ -199,6 +208,12 @@ const openapi = {
                     description: "Comma-separated tags",
                   },
                   status: { type: "string", enum: ["active", "draft"] },
+                  stock: {
+                    type: "integer",
+                    minimum: 0,
+                    description: "Initial available quantity",
+                  },
+                  lowStockThreshold: { type: "integer", minimum: 0 },
                   productImg: { type: "string", format: "binary" },
                 },
               },
@@ -210,6 +225,44 @@ const openapi = {
           400: { description: "Validation error" },
           401: { description: "Not authenticated" },
           403: { description: "Not an admin" },
+        },
+      },
+    },
+    "/products/{productID}/stock": {
+      patch: {
+        tags: ["Products"],
+        summary: "Set a product's available stock (admin only)",
+        description:
+          "Sets the absolute available quantity; reserved units (held by pending orders) are left untouched.",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: "productID",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["available"],
+                properties: {
+                  available: { type: "integer", minimum: 0 },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: "Updated stock" },
+          400: { description: "Validation error" },
+          401: { description: "Not authenticated" },
+          403: { description: "Not an admin" },
+          404: { description: "Not found" },
         },
       },
     },
@@ -610,13 +663,15 @@ const openapi = {
         tags: ["Orders"],
         summary: "Checkout — create an order from your cart",
         description:
-          "Snapshots current prices of the cart's items into a new pending order, then empties the cart. Takes no body.",
+          "Snapshots current prices of the cart's items into a new pending order, reserves stock, then empties the cart. Takes no body.",
         security: [{ bearerAuth: [] }],
         responses: {
           201: { description: "Created order" },
           400: { description: "Cart is empty" },
           401: { description: "Not authenticated" },
-          409: { description: "A cart product is no longer available" },
+          409: {
+            description: "A cart product is unavailable or out of stock",
+          },
         },
       },
     },

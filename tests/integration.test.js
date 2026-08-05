@@ -235,12 +235,18 @@ describe("integration: products", () => {
   });
 });
 
-async function createProduct(adminToken, name = "Widget", price = "9.99") {
+async function createProduct(
+  adminToken,
+  name = "Widget",
+  price = "9.99",
+  stock = 100
+) {
   const res = await request(app)
     .post("/products")
     .set("Authorization", `Bearer ${adminToken}`)
     .field("name", name)
-    .field("price", price);
+    .field("price", price)
+    .field("stock", String(stock));
   return res.body.msg.product._id;
 }
 
@@ -424,5 +430,158 @@ describe("integration: checkout and order lifecycle", () => {
       .get("/orders?scope=all")
       .set("Authorization", `Bearer ${adminToken}`);
     expect(adminAll.body.msg.total).toBe(1);
+  });
+});
+
+describe("integration: inventory", () => {
+  async function stockOf(productId) {
+    const res = await request(app).get(`/products/${productId}`);
+    return res.body.msg.stock;
+  }
+
+  async function addAndCheckout(token, productId, quantity = 1) {
+    await request(app)
+      .post("/cart/items")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ productID: productId, quantity });
+    return request(app).post("/orders").set("Authorization", `Bearer ${token}`);
+  }
+
+  it("stores initial stock and exposes it on the product", async () => {
+    const adminToken = await registerAdmin("invadmin@example.com");
+    const productId = await createProduct(adminToken, "Boxed", "5", 7);
+    const stock = await stockOf(productId);
+    expect(stock.available).toBe(7);
+    expect(stock.reserved).toBe(0);
+  });
+
+  it("reserves stock at checkout and releases it on cancel", async () => {
+    const adminToken = await registerAdmin("invadmin2@example.com");
+    const customerToken = await register("invcust@example.com");
+    const productId = await createProduct(adminToken, "Reserved", "5", 10);
+
+    const order = await addAndCheckout(customerToken, productId, 3);
+    expect(order.status).toBe(201);
+
+    let stock = await stockOf(productId);
+    expect(stock.available).toBe(7);
+    expect(stock.reserved).toBe(3);
+
+    // Cancelling returns the reserved units to available.
+    const orderId = order.body.msg.createdOrder._id;
+    const cancel = await request(app)
+      .post(`/orders/${orderId}/cancel`)
+      .set("Authorization", `Bearer ${customerToken}`);
+    expect(cancel.status).toBe(200);
+
+    stock = await stockOf(productId);
+    expect(stock.available).toBe(10);
+    expect(stock.reserved).toBe(0);
+  });
+
+  it("consumes reserved stock when an order is delivered", async () => {
+    const adminToken = await registerAdmin("invadmin3@example.com");
+    const customerToken = await register("invcust3@example.com");
+    const productId = await createProduct(adminToken, "Shipped", "5", 4);
+
+    const order = await addAndCheckout(customerToken, productId, 1);
+    const orderId = order.body.msg.createdOrder._id;
+
+    await request(app)
+      .patch(`/orders/${orderId}/status`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ status: "delivered" });
+
+    const stock = await stockOf(productId);
+    // Reserved is settled; available stays down (goods left inventory).
+    expect(stock.available).toBe(3);
+    expect(stock.reserved).toBe(0);
+  });
+
+  it("prevents overselling the last unit across two checkouts", async () => {
+    const adminToken = await registerAdmin("invadmin4@example.com");
+    const a = await register("racea@example.com");
+    const b = await register("raceb@example.com");
+    const productId = await createProduct(adminToken, "LastOne", "5", 1);
+
+    // Both add to their carts while one unit is still available...
+    await request(app)
+      .post("/cart/items")
+      .set("Authorization", `Bearer ${a}`)
+      .send({ productID: productId, quantity: 1 });
+    await request(app)
+      .post("/cart/items")
+      .set("Authorization", `Bearer ${b}`)
+      .send({ productID: productId, quantity: 1 });
+
+    const first = await request(app)
+      .post("/orders")
+      .set("Authorization", `Bearer ${a}`);
+    expect(first.status).toBe(201);
+
+    // ...but only one checkout can win.
+    const second = await request(app)
+      .post("/orders")
+      .set("Authorization", `Bearer ${b}`);
+    expect(second.status).toBe(409);
+    expect(second.body.msg).toMatch(/insufficient stock/i);
+
+    const stock = await stockOf(productId);
+    expect(stock.available).toBe(0);
+    expect(stock.reserved).toBe(1);
+  });
+
+  it("rejects adding an out-of-stock product to the cart", async () => {
+    const adminToken = await registerAdmin("invadmin5@example.com");
+    const customerToken = await register("invcust5@example.com");
+    const productId = await createProduct(adminToken, "Empty", "5", 0);
+
+    const res = await request(app)
+      .post("/cart/items")
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({ productID: productId, quantity: 1 });
+    expect(res.status).toBe(409);
+    expect(res.body.msg).toBe("Product is out of stock");
+  });
+
+  it("lets an admin restock without disturbing reserved units", async () => {
+    const adminToken = await registerAdmin("invadmin6@example.com");
+    const customerToken = await register("invcust6@example.com");
+    const productId = await createProduct(adminToken, "Restock", "5", 2);
+
+    await addAndCheckout(customerToken, productId, 2); // reserves 2, available 0
+
+    const restock = await request(app)
+      .patch(`/products/${productId}/stock`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ available: 50 });
+    expect(restock.status).toBe(200);
+    expect(restock.body.msg.stock.available).toBe(50);
+    expect(restock.body.msg.stock.reserved).toBe(2);
+
+    // Non-admins can't restock.
+    const forbidden = await request(app)
+      .patch(`/products/${productId}/stock`)
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({ available: 5 });
+    expect(forbidden.status).toBe(403);
+  });
+
+  it("filters products at or below their low-stock threshold", async () => {
+    const adminToken = await registerAdmin("invadmin7@example.com");
+    // threshold 5, available 3 -> low; available 100 -> not low
+    const low = await request(app)
+      .post("/products")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .field("name", "LowItem")
+      .field("price", "5")
+      .field("stock", "3")
+      .field("lowStockThreshold", "5");
+    expect(low.status).toBe(201);
+    await createProduct(adminToken, "PlentyItem", "5", 100);
+
+    const res = await request(app).get("/products?lowStock=true");
+    expect(res.body.msg.total).toBe(1);
+    expect(res.body.msg.products[0].name).toBe("LowItem");
   });
 });

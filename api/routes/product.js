@@ -28,6 +28,14 @@ router.patch(
   Middlewares.Validate(Utils.Validators.productUpdate),
   Controllers.Product.product_update
 );
+router.patch(
+  "/:productID/stock",
+  Middlewares.IdChecker("productID"),
+  Middlewares.CheckAuth,
+  Middlewares.Authorize("admin"),
+  Middlewares.Validate(Utils.Validators.productStockUpdate),
+  Controllers.Product.product_set_stock
+);
 router.delete(
   "/:productID",
   Middlewares.IdChecker("productID"),

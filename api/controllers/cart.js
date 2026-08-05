@@ -43,6 +43,11 @@ exports.cart_add_item = Middlewares.CatchAsync(async (req, res, next) => {
   if (product.status !== "active") {
     return next(new Utils.AppError("Product is not available", 400));
   }
+  // Stock is re-checked authoritatively at checkout, but reject obviously
+  // out-of-stock products up front.
+  if (product.stock.available < 1) {
+    return next(new Utils.AppError("Product is out of stock", 409));
+  }
 
   const cart = await getCart(req.userData.userID);
   const existing = cart.items.find(
