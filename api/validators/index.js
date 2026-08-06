@@ -138,6 +138,26 @@ const cartCoupon = z.object({
   code: z.string().trim().min(1, "Coupon code is required"),
 });
 
+const reviewCreate = z.object({
+  rating: z.coerce.number().int().min(1, "Rating must be 1-5").max(5),
+  body: z.string().trim().optional(),
+});
+
+const reviewUpdate = z
+  .object({
+    rating: z.coerce.number().int().min(1, "Rating must be 1-5").max(5),
+    body: z.string().trim(),
+  })
+  .partial();
+
+const reviewStatus = z.object({
+  status: z.enum(["approved", "rejected"]),
+});
+
+const wishlistItem = z.object({
+  productID: objectId,
+});
+
 module.exports = {
   signup,
   login,
@@ -161,4 +181,8 @@ module.exports = {
   couponCreate,
   couponUpdate,
   cartCoupon,
+  reviewCreate,
+  reviewUpdate,
+  reviewStatus,
+  wishlistItem,
 };

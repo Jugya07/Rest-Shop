@@ -154,6 +154,20 @@ line "22) POST /payments/:id/refund (admin)  → 200, order refunded"
 show -X POST "$BASE/payments/$PAYMENT_ID/refund" -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H 'Content-Type: application/json' -d '{"reason":"smoke test"}'
 
+line "22b) POST /products/:id/reviews (customer)  → 201, verified purchase"
+show -X POST "$BASE/products/$PID/reviews" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"rating":5,"body":"Great mug"}'
+
+line "22c) GET /products/:id/reviews  → 200, lists the review"
+show "$BASE/products/$PID/reviews"
+
+line "22d) POST /wishlist/items (customer)  → 201, product added"
+show -X POST "$BASE/wishlist/items" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d "{\"productID\":\"$PID\"}"
+
+line "22e) GET /admin/reports/sales (admin)  → 200, revenue summary"
+show "$BASE/admin/reports/sales" -H "Authorization: Bearer $ADMIN_TOKEN"
+
 line "23) GET /products/not-a-valid-id  → 400 (CastError mapping)"
 show "$BASE/products/not-a-valid-id"
 

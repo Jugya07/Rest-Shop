@@ -97,6 +97,18 @@ describe("smoke: request validation", () => {
     expect(res.body.msg).toBe("Auth Failed");
   });
 
+  it("GET /wishlist is protected — 401 when no token is supplied", async () => {
+    const res = await request(app).get("/wishlist");
+    expect(res.status).toBe(401);
+    expect(res.body.msg).toBe("Auth Failed");
+  });
+
+  it("GET /admin/reports/sales is protected — 401 when no token is supplied", async () => {
+    const res = await request(app).get("/admin/reports/sales");
+    expect(res.status).toBe(401);
+    expect(res.body.msg).toBe("Auth Failed");
+  });
+
   it("error responses carry a matching status field and message", async () => {
     const res = await request(app).post("/users/signup").send({});
     expect(res.body.status).toBe(400);

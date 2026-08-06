@@ -7,6 +7,9 @@ const Cart = require("./cart");
 const Payment = require("./payment");
 const Coupon = require("./coupon");
 const RefreshToken = require("./refreshToken");
+const Review = require("./review");
+const Wishlist = require("./wishlist");
+const AuditLog = require("./auditLog");
 
 module.exports = {
   Order,
@@ -18,4 +21,7 @@ module.exports = {
   Payment,
   Coupon,
   RefreshToken,
+  Review,
+  Wishlist,
+  AuditLog,
 };

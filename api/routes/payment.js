@@ -30,6 +30,7 @@ router.post(
   Middlewares.IdChecker("paymentID"),
   Middlewares.CheckAuth,
   Middlewares.Authorize("admin"),
+  Middlewares.Audit,
   Middlewares.Validate(Utils.Validators.paymentRefund),
   Controllers.Payment.payment_refund
 );

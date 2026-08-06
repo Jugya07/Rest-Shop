@@ -14,6 +14,8 @@ A REST API for a product catalog, shopping cart, and orders, built with Node.js,
 - Checkout into multi-line orders with price snapshots and a status lifecycle (pending → paid → processing → shipped → delivered, plus cancelled/refunded)
 - Coupons (percentage/fixed, with minimums, expiry, and usage limits), plus configurable tax and shipping applied at checkout
 - Payments via a pluggable gateway (mock provider included): payment intents, signature-verified idempotent webhooks, and admin refunds
+- Product reviews & ratings (one per user, verified-purchase flag, admin moderation) with a maintained rating aggregate, plus per-user wishlists
+- Admin reporting (sales, inventory, best-sellers) and an audit log of admin mutations
 - Request validation (Zod) and centralized error handling with accurate HTTP status codes
 - Per-user order ownership and authorization
 - Security: Helmet, CORS allowlist, rate limiting, NoSQL-injection sanitization
@@ -71,55 +73,67 @@ Interactive Swagger UI is served at **`/docs`**, and the raw OpenAPI spec at **`
 
 ### Endpoints
 
-| Method | Path                          | Auth   | Description                            |
-| ------ | ----------------------------- | ------ | -------------------------------------- |
-| POST   | `/users/signup`               | –      | Register a user (sends a verify email) |
-| POST   | `/users/login`                | –      | Log in, returns access + refresh token |
-| POST   | `/users/refresh`              | –      | Exchange a refresh token for access    |
-| POST   | `/users/logout`               | Bearer | Revoke a refresh token                 |
-| POST   | `/users/verify-email`         | –      | Verify email with a token              |
-| POST   | `/users/forgot-password`      | –      | Request a password-reset email         |
-| POST   | `/users/reset-password`       | –      | Set a new password with a token        |
-| GET    | `/users/me`                   | Bearer | Get your profile                       |
-| PATCH  | `/users/me`                   | Bearer | Update your profile (name, phone)      |
-| DELETE | `/users/:userID`              | Bearer | Delete your own account                |
-| GET    | `/products`                   | –      | List/search products (see below)       |
-| POST   | `/products`                   | Admin  | Create a product (multipart)           |
-| GET    | `/products/:productID`        | –      | Get a product                          |
-| PATCH  | `/products/:productID`        | Admin  | Update a product                       |
-| PATCH  | `/products/:productID/stock`  | Admin  | Set available stock                    |
-| DELETE | `/products/:productID`        | Admin  | Delete a product                       |
-| GET    | `/categories`                 | –      | List categories (`?parent`)            |
-| POST   | `/categories`                 | Admin  | Create a category                      |
-| GET    | `/categories/:categoryID`     | –      | Get a category                         |
-| PATCH  | `/categories/:categoryID`     | Admin  | Update a category                      |
-| DELETE | `/categories/:categoryID`     | Admin  | Delete a category                      |
-| GET    | `/brands`                     | –      | List brands                            |
-| POST   | `/brands`                     | Admin  | Create a brand                         |
-| GET    | `/brands/:brandID`            | –      | Get a brand                            |
-| PATCH  | `/brands/:brandID`            | Admin  | Update a brand                         |
-| DELETE | `/brands/:brandID`            | Admin  | Delete a brand                         |
-| GET    | `/cart`                       | Bearer | Get your cart (priced, with subtotal)  |
-| POST   | `/cart/items`                 | Bearer | Add an item (merges quantity)          |
-| PATCH  | `/cart/items/:productID`      | Bearer | Set an item's quantity                 |
-| DELETE | `/cart/items/:productID`      | Bearer | Remove an item                         |
-| DELETE | `/cart`                       | Bearer | Empty the cart                         |
-| POST   | `/cart/coupon`                | Bearer | Apply a coupon code                    |
-| DELETE | `/cart/coupon`                | Bearer | Remove the applied coupon              |
-| GET    | `/coupons`                    | Admin  | List coupons                           |
-| POST   | `/coupons`                    | Admin  | Create a coupon                        |
-| GET    | `/coupons/:couponID`          | Admin  | Get a coupon                           |
-| PATCH  | `/coupons/:couponID`          | Admin  | Update a coupon                        |
-| DELETE | `/coupons/:couponID`          | Admin  | Delete a coupon                        |
-| GET    | `/orders`                     | Bearer | List orders (`?scope=all` for admin)   |
-| POST   | `/orders`                     | Bearer | Checkout — order from your cart        |
-| GET    | `/orders/:orderID`            | Bearer | Get an order (owner or admin)          |
-| PATCH  | `/orders/:orderID/status`     | Admin  | Update order status                    |
-| POST   | `/orders/:orderID/cancel`     | Bearer | Cancel your own pending order          |
-| POST   | `/payments`                   | Bearer | Create a payment intent for an order   |
-| POST   | `/payments/webhook`           | –      | Gateway callback (signature-verified)  |
-| GET    | `/payments/:paymentID`        | Bearer | Get a payment (owner or admin)         |
-| POST   | `/payments/:paymentID/refund` | Admin  | Refund a succeeded payment             |
+| Method | Path                           | Auth   | Description                            |
+| ------ | ------------------------------ | ------ | -------------------------------------- |
+| POST   | `/users/signup`                | –      | Register a user (sends a verify email) |
+| POST   | `/users/login`                 | –      | Log in, returns access + refresh token |
+| POST   | `/users/refresh`               | –      | Exchange a refresh token for access    |
+| POST   | `/users/logout`                | Bearer | Revoke a refresh token                 |
+| POST   | `/users/verify-email`          | –      | Verify email with a token              |
+| POST   | `/users/forgot-password`       | –      | Request a password-reset email         |
+| POST   | `/users/reset-password`        | –      | Set a new password with a token        |
+| GET    | `/users/me`                    | Bearer | Get your profile                       |
+| PATCH  | `/users/me`                    | Bearer | Update your profile (name, phone)      |
+| DELETE | `/users/:userID`               | Bearer | Delete your own account                |
+| GET    | `/products`                    | –      | List/search products (see below)       |
+| POST   | `/products`                    | Admin  | Create a product (multipart)           |
+| GET    | `/products/:productID`         | –      | Get a product                          |
+| PATCH  | `/products/:productID`         | Admin  | Update a product                       |
+| PATCH  | `/products/:productID/stock`   | Admin  | Set available stock                    |
+| DELETE | `/products/:productID`         | Admin  | Delete a product                       |
+| GET    | `/categories`                  | –      | List categories (`?parent`)            |
+| POST   | `/categories`                  | Admin  | Create a category                      |
+| GET    | `/categories/:categoryID`      | –      | Get a category                         |
+| PATCH  | `/categories/:categoryID`      | Admin  | Update a category                      |
+| DELETE | `/categories/:categoryID`      | Admin  | Delete a category                      |
+| GET    | `/brands`                      | –      | List brands                            |
+| POST   | `/brands`                      | Admin  | Create a brand                         |
+| GET    | `/brands/:brandID`             | –      | Get a brand                            |
+| PATCH  | `/brands/:brandID`             | Admin  | Update a brand                         |
+| DELETE | `/brands/:brandID`             | Admin  | Delete a brand                         |
+| GET    | `/cart`                        | Bearer | Get your cart (priced, with subtotal)  |
+| POST   | `/cart/items`                  | Bearer | Add an item (merges quantity)          |
+| PATCH  | `/cart/items/:productID`       | Bearer | Set an item's quantity                 |
+| DELETE | `/cart/items/:productID`       | Bearer | Remove an item                         |
+| DELETE | `/cart`                        | Bearer | Empty the cart                         |
+| POST   | `/cart/coupon`                 | Bearer | Apply a coupon code                    |
+| DELETE | `/cart/coupon`                 | Bearer | Remove the applied coupon              |
+| GET    | `/coupons`                     | Admin  | List coupons                           |
+| POST   | `/coupons`                     | Admin  | Create a coupon                        |
+| GET    | `/coupons/:couponID`           | Admin  | Get a coupon                           |
+| PATCH  | `/coupons/:couponID`           | Admin  | Update a coupon                        |
+| DELETE | `/coupons/:couponID`           | Admin  | Delete a coupon                        |
+| GET    | `/orders`                      | Bearer | List orders (`?scope=all` for admin)   |
+| POST   | `/orders`                      | Bearer | Checkout — order from your cart        |
+| GET    | `/orders/:orderID`             | Bearer | Get an order (owner or admin)          |
+| PATCH  | `/orders/:orderID/status`      | Admin  | Update order status                    |
+| POST   | `/orders/:orderID/cancel`      | Bearer | Cancel your own pending order          |
+| POST   | `/payments`                    | Bearer | Create a payment intent for an order   |
+| POST   | `/payments/webhook`            | –      | Gateway callback (signature-verified)  |
+| GET    | `/payments/:paymentID`         | Bearer | Get a payment (owner or admin)         |
+| POST   | `/payments/:paymentID/refund`  | Admin  | Refund a succeeded payment             |
+| GET    | `/products/:productID/reviews` | –      | List approved reviews                  |
+| POST   | `/products/:productID/reviews` | Bearer | Review a product (one per user)        |
+| PATCH  | `/reviews/:reviewID`           | Bearer | Update your own review                 |
+| DELETE | `/reviews/:reviewID`           | Bearer | Delete a review (author or admin)      |
+| PATCH  | `/reviews/:reviewID/status`    | Admin  | Moderate a review                      |
+| GET    | `/wishlist`                    | Bearer | Get your wishlist                      |
+| POST   | `/wishlist/items`              | Bearer | Add a product to your wishlist         |
+| DELETE | `/wishlist/items/:productID`   | Bearer | Remove a product from your wishlist    |
+| GET    | `/admin/reports/sales`         | Admin  | Sales report (`?from`, `?to`)          |
+| GET    | `/admin/reports/inventory`     | Admin  | Inventory report                       |
+| GET    | `/admin/reports/top-products`  | Admin  | Best-selling products                  |
+| GET    | `/admin/audit-logs`            | Admin  | List admin action audit logs           |
 
 Send the token as `Authorization: Bearer <token>`.
 
@@ -128,6 +142,8 @@ Send the token as `Authorization: Bearer <token>`.
 **Ordering flow:** add products to the cart (`POST /cart/items`), then check out with `POST /orders`, which snapshots current prices into a new `pending` order and empties the cart. Admins move orders through the lifecycle via `PATCH /orders/:orderID/status`; owners can cancel while still `pending`.
 
 **Discounts, tax & shipping:** apply a coupon with `POST /cart/coupon`; the cart and the resulting order carry a full `totals` breakdown (`subtotal`, `discount`, `tax`, `shipping`, `grandTotal`). Tax (`TAX_RATE`) and shipping (`SHIPPING_FEE`, free over `SHIPPING_FREE_OVER`) are flat and configurable; coupons are admin-managed under `/coupons`.
+
+**Reviews & wishlist:** each user can leave one review per product (`POST /products/:id/reviews`); it's flagged a verified purchase if they have a non-cancelled order for it, and the product's `ratingAverage`/`ratingCount` are recomputed from approved reviews. Admins moderate via `PATCH /reviews/:id/status`. Wishlists are per-user (`/wishlist`). Admins get `/admin/reports/*` (sales, inventory, best-sellers), and every admin mutation is recorded in `/admin/audit-logs`.
 
 **Payment flow:** create a payment intent with `POST /payments` for a pending order and complete it with the returned `clientSecret` via the gateway. The gateway then calls `POST /payments/webhook` (verified against `PAYMENT_WEBHOOK_SECRET`): `payment.succeeded` marks the order `paid`, `payment.failed` cancels it and releases stock. Admins refund with `POST /payments/:paymentID/refund`; a full refund marks the order `refunded` and returns any held stock. Only a mock provider ships today — swap `api/services/payments.js` for a real Stripe/Razorpay adapter with the same interface.
 

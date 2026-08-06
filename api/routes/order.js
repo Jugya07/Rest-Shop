@@ -22,6 +22,7 @@ router.patch(
   Middlewares.IdChecker("orderID"),
   Middlewares.CheckAuth,
   Middlewares.Authorize("admin"),
+  Middlewares.Audit,
   Middlewares.Validate(Utils.Validators.orderStatusUpdate),
   Controllers.Order.order_update_status
 );
