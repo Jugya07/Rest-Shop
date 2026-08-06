@@ -67,7 +67,7 @@ exports.product_get = Middlewares.CatchAsync(async (req, res) => {
   const [products, total] = await Promise.all([
     Models.Product.find(filter)
       .select(
-        "name price _id productImg slug status category brand tags stock lowStockThreshold"
+        "name price _id productImg slug status category brand tags stock lowStockThreshold ratingAverage ratingCount"
       )
       .populate("category", "name slug")
       .populate("brand", "name slug")
@@ -93,6 +93,8 @@ exports.product_get = Middlewares.CatchAsync(async (req, res) => {
       brand: doc.brand,
       tags: doc.tags,
       stock: doc.stock,
+      ratingAverage: doc.ratingAverage,
+      ratingCount: doc.ratingCount,
       request: {
         type: "GET",
         url: `${Config.baseUrl}/products/` + doc._id,

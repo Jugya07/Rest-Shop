@@ -1140,3 +1140,200 @@ describe("integration: accounts and notifications", () => {
     expect(mail.meta.type).toBe("order_confirmation");
   });
 });
+
+describe("integration: reviews and ratings", () => {
+  async function buy(token, productId) {
+    await request(app)
+      .post("/cart/items")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ productID: productId, quantity: 1 });
+    return request(app).post("/orders").set("Authorization", `Bearer ${token}`);
+  }
+
+  it("records reviews, flags verified purchases, and aggregates the rating", async () => {
+    const adminToken = await registerAdmin("revadmin@example.com");
+    const a = await register("reva@example.com");
+    const b = await register("revb@example.com");
+    const productId = await createProduct(adminToken, "Reviewed", "20", 10);
+
+    // A hasn't bought it.
+    const ra = await request(app)
+      .post(`/products/${productId}/reviews`)
+      .set("Authorization", `Bearer ${a}`)
+      .send({ rating: 4, body: "Nice" });
+    expect(ra.status).toBe(201);
+    expect(ra.body.msg.verifiedPurchase).toBe(false);
+
+    let product = await request(app).get(`/products/${productId}`);
+    expect(product.body.msg.ratingAverage).toBe(4);
+    expect(product.body.msg.ratingCount).toBe(1);
+
+    // B buys, then reviews — verified.
+    await buy(b, productId);
+    const rb = await request(app)
+      .post(`/products/${productId}/reviews`)
+      .set("Authorization", `Bearer ${b}`)
+      .send({ rating: 2 });
+    expect(rb.body.msg.verifiedPurchase).toBe(true);
+    const reviewBId = rb.body.msg._id;
+
+    product = await request(app).get(`/products/${productId}`);
+    expect(product.body.msg.ratingAverage).toBe(3); // (4 + 2) / 2
+    expect(product.body.msg.ratingCount).toBe(2);
+
+    const list = await request(app).get(`/products/${productId}/reviews`);
+    expect(list.body.msg.total).toBe(2);
+
+    // A second review from the same user is rejected.
+    const dup = await request(app)
+      .post(`/products/${productId}/reviews`)
+      .set("Authorization", `Bearer ${a}`)
+      .send({ rating: 5 });
+    expect(dup.status).toBe(409);
+
+    // Admin rejects B's review — it drops out of the aggregate and listing.
+    const moderate = await request(app)
+      .patch(`/reviews/${reviewBId}/status`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ status: "rejected" });
+    expect(moderate.status).toBe(200);
+
+    product = await request(app).get(`/products/${productId}`);
+    expect(product.body.msg.ratingAverage).toBe(4);
+    expect(product.body.msg.ratingCount).toBe(1);
+
+    const list2 = await request(app).get(`/products/${productId}/reviews`);
+    expect(list2.body.msg.total).toBe(1);
+  });
+
+  it("lets the owner update and delete their review", async () => {
+    const adminToken = await registerAdmin("revadmin2@example.com");
+    const a = await register("revowner@example.com");
+    const other = await register("revother@example.com");
+    const productId = await createProduct(adminToken, "Editable", "10", 5);
+
+    const created = await request(app)
+      .post(`/products/${productId}/reviews`)
+      .set("Authorization", `Bearer ${a}`)
+      .send({ rating: 3 });
+    const reviewId = created.body.msg._id;
+
+    // A different user can't edit it.
+    const forbidden = await request(app)
+      .patch(`/reviews/${reviewId}`)
+      .set("Authorization", `Bearer ${other}`)
+      .send({ rating: 1 });
+    expect(forbidden.status).toBe(403);
+
+    const updated = await request(app)
+      .patch(`/reviews/${reviewId}`)
+      .set("Authorization", `Bearer ${a}`)
+      .send({ rating: 5 });
+    expect(updated.status).toBe(200);
+
+    let product = await request(app).get(`/products/${productId}`);
+    expect(product.body.msg.ratingAverage).toBe(5);
+
+    const del = await request(app)
+      .delete(`/reviews/${reviewId}`)
+      .set("Authorization", `Bearer ${a}`);
+    expect(del.status).toBe(200);
+
+    product = await request(app).get(`/products/${productId}`);
+    expect(product.body.msg.ratingCount).toBe(0);
+    expect(product.body.msg.ratingAverage).toBe(0);
+  });
+});
+
+describe("integration: wishlist", () => {
+  it("adds, de-duplicates, and removes products", async () => {
+    const adminToken = await registerAdmin("wishadmin@example.com");
+    const customerToken = await register("wishcust@example.com");
+    const productId = await createProduct(adminToken, "Wanted", "15", 5);
+
+    const add = await request(app)
+      .post("/wishlist/items")
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({ productID: productId });
+    expect(add.status).toBe(201);
+    expect(add.body.msg.count).toBe(1);
+
+    // Adding again doesn't duplicate.
+    const again = await request(app)
+      .post("/wishlist/items")
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({ productID: productId });
+    expect(again.body.msg.count).toBe(1);
+
+    const get = await request(app)
+      .get("/wishlist")
+      .set("Authorization", `Bearer ${customerToken}`);
+    expect(get.body.msg.products[0].name).toBe("Wanted");
+
+    const remove = await request(app)
+      .delete(`/wishlist/items/${productId}`)
+      .set("Authorization", `Bearer ${customerToken}`);
+    expect(remove.body.msg.count).toBe(0);
+  });
+
+  it("rejects wishing for a non-existent product", async () => {
+    const customerToken = await register("wishcust2@example.com");
+    const res = await request(app)
+      .post("/wishlist/items")
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({ productID: "64b7f0f0f0f0f0f0f0f0f0f0" });
+    expect(res.status).toBe(404);
+  });
+});
+
+describe("integration: admin reports and audit log", () => {
+  it("reports sales, inventory, top products, and audit logs", async () => {
+    const adminToken = await registerAdmin("rptadmin@example.com");
+    const customerToken = await register("rptcust@example.com");
+    const productId = await createProduct(adminToken, "Sellable", "50", 10);
+
+    // Customer buys, admin marks the order paid.
+    await request(app)
+      .post("/cart/items")
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({ productID: productId, quantity: 2 });
+    const order = await request(app)
+      .post("/orders")
+      .set("Authorization", `Bearer ${customerToken}`);
+    const orderId = order.body.msg.createdOrder._id;
+    await request(app)
+      .patch(`/orders/${orderId}/status`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ status: "paid" });
+
+    const sales = await request(app)
+      .get("/admin/reports/sales")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(sales.status).toBe(200);
+    expect(sales.body.msg.orders).toBe(1);
+    expect(sales.body.msg.revenue).toBe(100); // 50 * 2
+
+    const inventory = await request(app)
+      .get("/admin/reports/inventory")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(inventory.body.msg.products).toBe(1);
+
+    const top = await request(app)
+      .get("/admin/reports/top-products")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(top.body.msg.products[0].unitsSold).toBe(2);
+
+    // Reports are admin-only.
+    const forbidden = await request(app)
+      .get("/admin/reports/sales")
+      .set("Authorization", `Bearer ${customerToken}`);
+    expect(forbidden.status).toBe(403);
+
+    // Admin mutations were recorded in the audit log.
+    const audit = await request(app)
+      .get("/admin/audit-logs")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(audit.status).toBe(200);
+    expect(audit.body.msg.total).toBeGreaterThan(0);
+  });
+});

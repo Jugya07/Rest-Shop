@@ -8,7 +8,7 @@ const openapi = {
     title: "Rest-Shop API",
     version: "1.0.0",
     description:
-      "REST API for products, categories, brands, inventory, a per-user cart, coupons, orders, payments, and user accounts. Auth uses short-lived access tokens from POST /users/login plus refresh tokens (POST /users/refresh); accounts support email verification and password reset. Catalog, stock, and coupon management require an admin role. Carts can apply coupon codes; checkout reserves stock and computes totals (discount, tax, shipping), then payment is confirmed by webhook and admins can refund.",
+      "REST API for products, categories, brands, inventory, a per-user cart, coupons, orders, payments, reviews, wishlists, and user accounts, plus admin reports. Auth uses short-lived access tokens from POST /users/login plus refresh tokens (POST /users/refresh); accounts support email verification and password reset. Catalog, stock, coupon, and review moderation require an admin role, and admin mutations are recorded in an audit log. Carts can apply coupon codes; checkout reserves stock and computes totals (discount, tax, shipping), then payment is confirmed by webhook and admins can refund.",
   },
   servers: [{ url: Config.baseUrl }],
   components: {
@@ -1187,6 +1187,246 @@ const openapi = {
           403: { description: "Not an admin" },
           404: { description: "Not found" },
           409: { description: "Payment has not succeeded" },
+        },
+      },
+    },
+    "/products/{productID}/reviews": {
+      get: {
+        tags: ["Reviews"],
+        summary: "List approved reviews for a product (paginated)",
+        parameters: [
+          {
+            name: "productID",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        responses: { 200: { description: "Paginated list" } },
+      },
+      post: {
+        tags: ["Reviews"],
+        summary: "Review a product (one per user; flags verified purchase)",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: "productID",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["rating"],
+                properties: {
+                  rating: { type: "integer", minimum: 1, maximum: 5 },
+                  body: { type: "string" },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          201: { description: "Created" },
+          400: { description: "Validation error" },
+          401: { description: "Not authenticated" },
+          404: { description: "Product not found" },
+          409: { description: "Already reviewed by this user" },
+        },
+      },
+    },
+    "/reviews/{reviewID}": {
+      patch: {
+        tags: ["Reviews"],
+        summary: "Update your own review",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: "reviewID",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        responses: {
+          200: { description: "Updated" },
+          403: { description: "Not the author" },
+          404: { description: "Not found" },
+        },
+      },
+      delete: {
+        tags: ["Reviews"],
+        summary: "Delete a review (author or admin)",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: "reviewID",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        responses: {
+          200: { description: "Deleted" },
+          403: { description: "Not authorized" },
+          404: { description: "Not found" },
+        },
+      },
+    },
+    "/reviews/{reviewID}/status": {
+      patch: {
+        tags: ["Reviews"],
+        summary: "Moderate a review (admin only)",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: "reviewID",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["status"],
+                properties: {
+                  status: { type: "string", enum: ["approved", "rejected"] },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: "Updated" },
+          403: { description: "Not an admin" },
+          404: { description: "Not found" },
+        },
+      },
+    },
+    "/wishlist": {
+      get: {
+        tags: ["Wishlist"],
+        summary: "Get your wishlist",
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: { description: "The caller's wishlist" },
+          401: { description: "Not authenticated" },
+        },
+      },
+    },
+    "/wishlist/items": {
+      post: {
+        tags: ["Wishlist"],
+        summary: "Add a product to your wishlist",
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["productID"],
+                properties: { productID: { type: "string" } },
+              },
+            },
+          },
+        },
+        responses: {
+          201: { description: "Updated wishlist" },
+          401: { description: "Not authenticated" },
+          404: { description: "Product not found" },
+        },
+      },
+    },
+    "/wishlist/items/{productID}": {
+      delete: {
+        tags: ["Wishlist"],
+        summary: "Remove a product from your wishlist",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: "productID",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        responses: {
+          200: { description: "Updated wishlist" },
+          401: { description: "Not authenticated" },
+        },
+      },
+    },
+    "/admin/reports/sales": {
+      get: {
+        tags: ["Admin"],
+        summary: "Sales report (admin only)",
+        description: "Revenue and order counts; optional ?from and ?to dates.",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: "from",
+            in: "query",
+            schema: { type: "string", format: "date-time" },
+          },
+          {
+            name: "to",
+            in: "query",
+            schema: { type: "string", format: "date-time" },
+          },
+        ],
+        responses: {
+          200: { description: "Sales summary" },
+          403: { description: "Not an admin" },
+        },
+      },
+    },
+    "/admin/reports/inventory": {
+      get: {
+        tags: ["Admin"],
+        summary: "Inventory report (admin only)",
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: { description: "Inventory summary" },
+          403: { description: "Not an admin" },
+        },
+      },
+    },
+    "/admin/reports/top-products": {
+      get: {
+        tags: ["Admin"],
+        summary: "Best-selling products (admin only)",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: "limit",
+            in: "query",
+            schema: { type: "integer", default: 5, maximum: 50 },
+          },
+        ],
+        responses: {
+          200: { description: "Top products by units sold" },
+          403: { description: "Not an admin" },
+        },
+      },
+    },
+    "/admin/audit-logs": {
+      get: {
+        tags: ["Admin"],
+        summary: "List admin action audit logs (admin only, paginated)",
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: { description: "Paginated audit log" },
+          403: { description: "Not an admin" },
         },
       },
     },

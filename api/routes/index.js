@@ -6,6 +6,9 @@ const Brand = require("./brand");
 const Cart = require("./cart");
 const Payment = require("./payment");
 const Coupon = require("./coupon");
+const Review = require("./review");
+const Wishlist = require("./wishlist");
+const Admin = require("./admin");
 
 module.exports = {
   Order,
@@ -16,4 +19,7 @@ module.exports = {
   Cart,
   Payment,
   Coupon,
+  Review,
+  Wishlist,
+  Admin,
 };

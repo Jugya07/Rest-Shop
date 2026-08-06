@@ -18,6 +18,7 @@ router.post(
   "/",
   Middlewares.CheckAuth,
   Middlewares.Authorize("admin"),
+  Middlewares.Audit,
   Middlewares.Validate(Utils.Validators.categoryCreate),
   Controllers.Category.category_post
 );
@@ -26,6 +27,7 @@ router.patch(
   Middlewares.IdChecker("categoryID"),
   Middlewares.CheckAuth,
   Middlewares.Authorize("admin"),
+  Middlewares.Audit,
   Middlewares.Validate(Utils.Validators.categoryUpdate),
   Controllers.Category.category_update
 );
@@ -34,6 +36,7 @@ router.delete(
   Middlewares.IdChecker("categoryID"),
   Middlewares.CheckAuth,
   Middlewares.Authorize("admin"),
+  Middlewares.Audit,
   Controllers.Category.category_delete
 );
 
