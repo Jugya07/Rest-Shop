@@ -86,6 +86,17 @@ describe("smoke: request validation", () => {
     expect(res.status).toBe(400);
   });
 
+  it("rejects a refresh with a missing token", async () => {
+    const res = await request(app).post("/users/refresh").send({});
+    expect(res.status).toBe(400);
+  });
+
+  it("GET /users/me is protected — 401 when no token is supplied", async () => {
+    const res = await request(app).get("/users/me");
+    expect(res.status).toBe(401);
+    expect(res.body.msg).toBe("Auth Failed");
+  });
+
   it("error responses carry a matching status field and message", async () => {
     const res = await request(app).post("/users/signup").send({});
     expect(res.body.status).toBe(400);

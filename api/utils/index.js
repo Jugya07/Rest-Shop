@@ -8,6 +8,7 @@ const { getPagination } = require("./pagination");
 const slugify = require("./slugify");
 const { round2, priceCartItems, computeTotals } = require("./pricing");
 const OrderStatus = require("./orderStatus");
+const Tokens = require("./tokens");
 
 module.exports = {
   Multer,
@@ -22,4 +23,5 @@ module.exports = {
   priceCartItems,
   computeTotals,
   OrderStatus,
+  Tokens,
 };

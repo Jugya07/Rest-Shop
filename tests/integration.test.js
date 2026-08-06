@@ -9,6 +9,8 @@ const { MongoMemoryServer } = require("mongodb-memory-server");
 const app = require("../app");
 // Config is a plain mutable object; the tax/shipping suite tweaks it at runtime.
 const Config = require("../api/config");
+// Mock email outbox — account flows deliver tokens through it.
+const Notifications = require("../api/services/notifications");
 
 jest.setTimeout(120000);
 
@@ -984,5 +986,157 @@ describe("integration: tax and shipping", () => {
     const t = checkout.body.msg.createdOrder.totals;
     expect(t.shipping).toBe(0);
     expect(t.grandTotal).toBe(110); // 100 + 10 tax, no shipping
+  });
+});
+
+describe("integration: accounts and notifications", () => {
+  async function loginFull(email, password = "password1") {
+    const res = await request(app)
+      .post("/users/login")
+      .send({ email, password });
+    return res.body.msg;
+  }
+
+  it("sends a verification email on signup and verifies via the token", async () => {
+    const token = await register("verify@example.com");
+
+    const mail = Notifications.lastEmailTo("verify@example.com");
+    expect(mail).not.toBeNull();
+    expect(mail.meta.type).toBe("email_verification");
+
+    const verify = await request(app)
+      .post("/users/verify-email")
+      .send({ token: mail.meta.token });
+    expect(verify.status).toBe(200);
+
+    const me = await request(app)
+      .get("/users/me")
+      .set("Authorization", `Bearer ${token}`);
+    expect(me.body.msg.emailVerified).toBe(true);
+
+    // A reused/invalid token is rejected.
+    const again = await request(app)
+      .post("/users/verify-email")
+      .send({ token: mail.meta.token });
+    expect(again.status).toBe(400);
+  });
+
+  it("issues a refresh token and exchanges it for a new access token", async () => {
+    await request(app)
+      .post("/users/signup")
+      .send({ email: "refresh@example.com", password: "password1" });
+    const { token, refreshToken } = await loginFull("refresh@example.com");
+    expect(typeof token).toBe("string");
+    expect(typeof refreshToken).toBe("string");
+
+    const refreshed = await request(app)
+      .post("/users/refresh")
+      .send({ refreshToken });
+    expect(refreshed.status).toBe(200);
+    expect(typeof refreshed.body.msg.token).toBe("string");
+
+    const bad = await request(app)
+      .post("/users/refresh")
+      .send({ refreshToken: "not-a-real-token" });
+    expect(bad.status).toBe(401);
+  });
+
+  it("revokes a refresh token on logout", async () => {
+    await request(app)
+      .post("/users/signup")
+      .send({ email: "logout@example.com", password: "password1" });
+    const { token, refreshToken } = await loginFull("logout@example.com");
+
+    const logout = await request(app)
+      .post("/users/logout")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ refreshToken });
+    expect(logout.status).toBe(200);
+
+    const refreshed = await request(app)
+      .post("/users/refresh")
+      .send({ refreshToken });
+    expect(refreshed.status).toBe(401);
+  });
+
+  it("resets a password via emailed token and invalidates old refresh tokens", async () => {
+    await request(app)
+      .post("/users/signup")
+      .send({ email: "reset@example.com", password: "password1" });
+    const { refreshToken } = await loginFull("reset@example.com");
+
+    const forgot = await request(app)
+      .post("/users/forgot-password")
+      .send({ email: "reset@example.com" });
+    expect(forgot.status).toBe(200);
+
+    const mail = Notifications.lastEmailTo("reset@example.com");
+    expect(mail.meta.type).toBe("password_reset");
+
+    const reset = await request(app)
+      .post("/users/reset-password")
+      .send({ token: mail.meta.token, password: "newpassword1" });
+    expect(reset.status).toBe(200);
+
+    // Old password no longer works; new one does.
+    const oldLogin = await request(app)
+      .post("/users/login")
+      .send({ email: "reset@example.com", password: "password1" });
+    expect(oldLogin.status).toBe(401);
+
+    const newLogin = await request(app)
+      .post("/users/login")
+      .send({ email: "reset@example.com", password: "newpassword1" });
+    expect(newLogin.status).toBe(200);
+
+    // Refresh tokens issued before the reset are revoked.
+    const refreshed = await request(app)
+      .post("/users/refresh")
+      .send({ refreshToken });
+    expect(refreshed.status).toBe(401);
+  });
+
+  it("does not reveal whether an email exists on forgot-password", async () => {
+    const res = await request(app)
+      .post("/users/forgot-password")
+      .send({ email: "nobody-here@example.com" });
+    expect(res.status).toBe(200);
+  });
+
+  it("returns and updates the caller's profile", async () => {
+    const token = await register("profile@example.com");
+
+    const updated = await request(app)
+      .patch("/users/me")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ name: "Jane Doe", phone: "555-1234" });
+    expect(updated.status).toBe(200);
+    expect(updated.body.msg.name).toBe("Jane Doe");
+    expect(updated.body.msg.phone).toBe("555-1234");
+    // Sensitive token fields are never exposed.
+    expect(updated.body.msg.password).toBeUndefined();
+    expect(updated.body.msg.verifyTokenHash).toBeUndefined();
+
+    const me = await request(app)
+      .get("/users/me")
+      .set("Authorization", `Bearer ${token}`);
+    expect(me.body.msg.name).toBe("Jane Doe");
+  });
+
+  it("emails an order confirmation at checkout", async () => {
+    const adminToken = await registerAdmin("ordermailadmin@example.com");
+    const customerToken = await register("ordermail@example.com");
+    const productId = await createProduct(adminToken, "Mailed", "12", 5);
+
+    await request(app)
+      .post("/cart/items")
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({ productID: productId, quantity: 1 });
+    await request(app)
+      .post("/orders")
+      .set("Authorization", `Bearer ${customerToken}`);
+
+    const mail = Notifications.lastEmailTo("ordermail@example.com");
+    expect(mail.meta.type).toBe("order_confirmation");
   });
 });

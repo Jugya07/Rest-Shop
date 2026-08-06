@@ -6,6 +6,7 @@ const Brand = require("./brand");
 const Cart = require("./cart");
 const Payment = require("./payment");
 const Coupon = require("./coupon");
+const RefreshToken = require("./refreshToken");
 
 module.exports = {
   Order,
@@ -16,4 +17,5 @@ module.exports = {
   Cart,
   Payment,
   Coupon,
+  RefreshToken,
 };
