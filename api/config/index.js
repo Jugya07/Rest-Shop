@@ -37,6 +37,14 @@ const config = {
     authMax: Number(process.env.AUTH_RATE_LIMIT_MAX) || 20,
   },
   logLevel: process.env.LOG_LEVEL || (isTest ? "silent" : "info"),
+  auth: {
+    // Short-lived access token; long-lived refresh token (days). Verification
+    // and password-reset links expire in hours/minutes respectively.
+    accessTtl: process.env.ACCESS_TOKEN_TTL || "15m",
+    refreshTtlDays: Number(process.env.REFRESH_TOKEN_TTL_DAYS) || 7,
+    verifyTtlHours: Number(process.env.EMAIL_VERIFY_TTL_HOURS) || 24,
+    resetTtlMinutes: Number(process.env.PASSWORD_RESET_TTL_MINUTES) || 60,
+  },
   currency: process.env.CURRENCY || "usd",
   // Flat tax rate as a percentage (e.g. 8 = 8%), applied to the discounted
   // subtotal at checkout. Per-region tax can replace this later.

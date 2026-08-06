@@ -8,7 +8,7 @@ const openapi = {
     title: "Rest-Shop API",
     version: "1.0.0",
     description:
-      "REST API for products, categories, brands, inventory, a per-user cart, coupons, orders, payments, and users. Most write endpoints require a Bearer JWT obtained from POST /users/login. Catalog, stock, and coupon management require an admin role. Carts can apply coupon codes; checkout reserves stock and computes totals (discount, tax, shipping), then payment is confirmed by webhook and admins can refund.",
+      "REST API for products, categories, brands, inventory, a per-user cart, coupons, orders, payments, and user accounts. Auth uses short-lived access tokens from POST /users/login plus refresh tokens (POST /users/refresh); accounts support email verification and password reset. Catalog, stock, and coupon management require an admin role. Carts can apply coupon codes; checkout reserves stock and computes totals (discount, tax, shipping), then payment is confirmed by webhook and admins can refund.",
   },
   servers: [{ url: Config.baseUrl }],
   components: {
@@ -110,9 +110,160 @@ const openapi = {
           },
         },
         responses: {
-          200: { description: "Returns { token }" },
+          200: { description: "Returns { token, refreshToken }" },
           400: { description: "Validation error" },
           401: { description: "Invalid credentials" },
+        },
+      },
+    },
+    "/users/refresh": {
+      post: {
+        tags: ["Users"],
+        summary: "Exchange a refresh token for a new access token",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["refreshToken"],
+                properties: { refreshToken: { type: "string" } },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: "Returns { token }" },
+          400: { description: "Validation error" },
+          401: { description: "Invalid or expired refresh token" },
+        },
+      },
+    },
+    "/users/logout": {
+      post: {
+        tags: ["Users"],
+        summary: "Revoke a refresh token",
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["refreshToken"],
+                properties: { refreshToken: { type: "string" } },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: "Logged out" },
+          401: { description: "Not authenticated" },
+        },
+      },
+    },
+    "/users/verify-email": {
+      post: {
+        tags: ["Users"],
+        summary: "Verify an email address with a token",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["token"],
+                properties: { token: { type: "string" } },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: "Email verified" },
+          400: { description: "Invalid or expired token" },
+        },
+      },
+    },
+    "/users/forgot-password": {
+      post: {
+        tags: ["Users"],
+        summary: "Request a password-reset email",
+        description:
+          "Always responds 200 (never reveals whether the email is registered).",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["email"],
+                properties: {
+                  email: { type: "string", format: "email" },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: "Reset link sent if the account exists" },
+        },
+      },
+    },
+    "/users/reset-password": {
+      post: {
+        tags: ["Users"],
+        summary: "Set a new password with a reset token",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["token", "password"],
+                properties: {
+                  token: { type: "string" },
+                  password: { type: "string", minLength: 8 },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: "Password reset (existing sessions revoked)" },
+          400: { description: "Invalid or expired token" },
+        },
+      },
+    },
+    "/users/me": {
+      get: {
+        tags: ["Users"],
+        summary: "Get your profile",
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: { description: "The authenticated user" },
+          401: { description: "Not authenticated" },
+        },
+      },
+      patch: {
+        tags: ["Users"],
+        summary: "Update your profile (name, phone)",
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                properties: {
+                  name: { type: "string" },
+                  phone: { type: "string" },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: "Updated user" },
+          401: { description: "Not authenticated" },
         },
       },
     },

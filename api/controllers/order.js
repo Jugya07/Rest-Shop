@@ -114,6 +114,18 @@ exports.order_post = Middlewares.CatchAsync(async (req, res, next) => {
   cart.couponCode = null;
   await cart.save();
 
+  // Order confirmation email (best-effort — never fail checkout over email).
+  try {
+    await Services.Notifications.sendEmail({
+      to: req.userData.email,
+      subject: "Order confirmation",
+      text: `Your order ${order._id} was placed. Total: ${order.totals.grandTotal}.`,
+      meta: { type: "order_confirmation", orderId: String(order._id) },
+    });
+  } catch (err) {
+    Utils.Logger.error(err, "Failed to send order confirmation email");
+  }
+
   return Utils.Response.send(
     res,
     Utils.Response.success({ createdOrder: order }, 201)

@@ -4,7 +4,8 @@ A REST API for a product catalog, shopping cart, and orders, built with Node.js,
 
 ## Features
 
-- JWT authentication with hashed passwords (bcrypt)
+- JWT authentication with hashed passwords (bcrypt); short-lived access tokens plus revocable refresh tokens
+- Account flows: email verification, password reset, and a `GET`/`PATCH /users/me` profile — with transactional email via a pluggable (mock) notifier
 - Role-based access control (customer/admin); catalog writes are admin-only
 - Product catalog with categories, brands, tags, slugs, and draft/active status
 - Product search, price/category/brand filtering, and sorting
@@ -43,22 +44,26 @@ On boot the app validates required environment variables, connects to MongoDB, t
 
 ## Environment variables
 
-| Variable                 | Required | Description                                                              |
-| ------------------------ | -------- | ------------------------------------------------------------------------ |
-| `MONGOURI`               | yes      | MongoDB connection string                                                |
-| `JWT_SECRET`             | yes      | Secret used to sign JWTs                                                 |
-| `BASE_URL`               | no       | Public base URL used in responses/docs (default `http://localhost:PORT`) |
-| `PORT`                   | no       | Port to listen on (default `4000`)                                       |
-| `CORS_ORIGIN`            | no       | Comma-separated allowlist of origins; all allowed if unset               |
-| `RATE_LIMIT_MAX`         | no       | Max requests per 15 min, global (default `300`)                          |
-| `AUTH_RATE_LIMIT_MAX`    | no       | Max requests per 15 min on auth routes (default `20`)                    |
-| `LOG_LEVEL`              | no       | Pino log level (default `info`)                                          |
-| `CURRENCY`               | no       | Currency code for payments (default `usd`)                               |
-| `TAX_RATE`               | no       | Flat tax percentage applied at checkout (default `0`)                    |
-| `SHIPPING_FEE`           | no       | Flat shipping fee added at checkout (default `0`)                        |
-| `SHIPPING_FREE_OVER`     | no       | Free shipping when discounted subtotal reaches this (default `0` = off)  |
-| `PAYMENT_PROVIDER`       | no       | Payment gateway adapter (default `mock`)                                 |
-| `PAYMENT_WEBHOOK_SECRET` | no       | Secret the payment webhook checks (default `whsec_test`)                 |
+| Variable                     | Required | Description                                                              |
+| ---------------------------- | -------- | ------------------------------------------------------------------------ |
+| `MONGOURI`                   | yes      | MongoDB connection string                                                |
+| `JWT_SECRET`                 | yes      | Secret used to sign JWTs                                                 |
+| `BASE_URL`                   | no       | Public base URL used in responses/docs (default `http://localhost:PORT`) |
+| `PORT`                       | no       | Port to listen on (default `4000`)                                       |
+| `CORS_ORIGIN`                | no       | Comma-separated allowlist of origins; all allowed if unset               |
+| `RATE_LIMIT_MAX`             | no       | Max requests per 15 min, global (default `300`)                          |
+| `AUTH_RATE_LIMIT_MAX`        | no       | Max requests per 15 min on auth routes (default `20`)                    |
+| `LOG_LEVEL`                  | no       | Pino log level (default `info`)                                          |
+| `ACCESS_TOKEN_TTL`           | no       | Access-token lifetime (default `15m`)                                    |
+| `REFRESH_TOKEN_TTL_DAYS`     | no       | Refresh-token lifetime in days (default `7`)                             |
+| `EMAIL_VERIFY_TTL_HOURS`     | no       | Email-verification link lifetime (default `24`)                          |
+| `PASSWORD_RESET_TTL_MINUTES` | no       | Password-reset link lifetime (default `60`)                              |
+| `CURRENCY`                   | no       | Currency code for payments (default `usd`)                               |
+| `TAX_RATE`                   | no       | Flat tax percentage applied at checkout (default `0`)                    |
+| `SHIPPING_FEE`               | no       | Flat shipping fee added at checkout (default `0`)                        |
+| `SHIPPING_FREE_OVER`         | no       | Free shipping when discounted subtotal reaches this (default `0` = off)  |
+| `PAYMENT_PROVIDER`           | no       | Payment gateway adapter (default `mock`)                                 |
+| `PAYMENT_WEBHOOK_SECRET`     | no       | Secret the payment webhook checks (default `whsec_test`)                 |
 
 ## API documentation
 
@@ -66,50 +71,59 @@ Interactive Swagger UI is served at **`/docs`**, and the raw OpenAPI spec at **`
 
 ### Endpoints
 
-| Method | Path                          | Auth   | Description                           |
-| ------ | ----------------------------- | ------ | ------------------------------------- |
-| POST   | `/users/signup`               | –      | Register a user (always a customer)   |
-| POST   | `/users/login`                | –      | Log in, returns a JWT                 |
-| DELETE | `/users/:userID`              | Bearer | Delete your own account               |
-| GET    | `/products`                   | –      | List/search products (see below)      |
-| POST   | `/products`                   | Admin  | Create a product (multipart)          |
-| GET    | `/products/:productID`        | –      | Get a product                         |
-| PATCH  | `/products/:productID`        | Admin  | Update a product                      |
-| PATCH  | `/products/:productID/stock`  | Admin  | Set available stock                   |
-| DELETE | `/products/:productID`        | Admin  | Delete a product                      |
-| GET    | `/categories`                 | –      | List categories (`?parent`)           |
-| POST   | `/categories`                 | Admin  | Create a category                     |
-| GET    | `/categories/:categoryID`     | –      | Get a category                        |
-| PATCH  | `/categories/:categoryID`     | Admin  | Update a category                     |
-| DELETE | `/categories/:categoryID`     | Admin  | Delete a category                     |
-| GET    | `/brands`                     | –      | List brands                           |
-| POST   | `/brands`                     | Admin  | Create a brand                        |
-| GET    | `/brands/:brandID`            | –      | Get a brand                           |
-| PATCH  | `/brands/:brandID`            | Admin  | Update a brand                        |
-| DELETE | `/brands/:brandID`            | Admin  | Delete a brand                        |
-| GET    | `/cart`                       | Bearer | Get your cart (priced, with subtotal) |
-| POST   | `/cart/items`                 | Bearer | Add an item (merges quantity)         |
-| PATCH  | `/cart/items/:productID`      | Bearer | Set an item's quantity                |
-| DELETE | `/cart/items/:productID`      | Bearer | Remove an item                        |
-| DELETE | `/cart`                       | Bearer | Empty the cart                        |
-| POST   | `/cart/coupon`                | Bearer | Apply a coupon code                   |
-| DELETE | `/cart/coupon`                | Bearer | Remove the applied coupon             |
-| GET    | `/coupons`                    | Admin  | List coupons                          |
-| POST   | `/coupons`                    | Admin  | Create a coupon                       |
-| GET    | `/coupons/:couponID`          | Admin  | Get a coupon                          |
-| PATCH  | `/coupons/:couponID`          | Admin  | Update a coupon                       |
-| DELETE | `/coupons/:couponID`          | Admin  | Delete a coupon                       |
-| GET    | `/orders`                     | Bearer | List orders (`?scope=all` for admin)  |
-| POST   | `/orders`                     | Bearer | Checkout — order from your cart       |
-| GET    | `/orders/:orderID`            | Bearer | Get an order (owner or admin)         |
-| PATCH  | `/orders/:orderID/status`     | Admin  | Update order status                   |
-| POST   | `/orders/:orderID/cancel`     | Bearer | Cancel your own pending order         |
-| POST   | `/payments`                   | Bearer | Create a payment intent for an order  |
-| POST   | `/payments/webhook`           | –      | Gateway callback (signature-verified) |
-| GET    | `/payments/:paymentID`        | Bearer | Get a payment (owner or admin)        |
-| POST   | `/payments/:paymentID/refund` | Admin  | Refund a succeeded payment            |
+| Method | Path                          | Auth   | Description                            |
+| ------ | ----------------------------- | ------ | -------------------------------------- |
+| POST   | `/users/signup`               | –      | Register a user (sends a verify email) |
+| POST   | `/users/login`                | –      | Log in, returns access + refresh token |
+| POST   | `/users/refresh`              | –      | Exchange a refresh token for access    |
+| POST   | `/users/logout`               | Bearer | Revoke a refresh token                 |
+| POST   | `/users/verify-email`         | –      | Verify email with a token              |
+| POST   | `/users/forgot-password`      | –      | Request a password-reset email         |
+| POST   | `/users/reset-password`       | –      | Set a new password with a token        |
+| GET    | `/users/me`                   | Bearer | Get your profile                       |
+| PATCH  | `/users/me`                   | Bearer | Update your profile (name, phone)      |
+| DELETE | `/users/:userID`              | Bearer | Delete your own account                |
+| GET    | `/products`                   | –      | List/search products (see below)       |
+| POST   | `/products`                   | Admin  | Create a product (multipart)           |
+| GET    | `/products/:productID`        | –      | Get a product                          |
+| PATCH  | `/products/:productID`        | Admin  | Update a product                       |
+| PATCH  | `/products/:productID/stock`  | Admin  | Set available stock                    |
+| DELETE | `/products/:productID`        | Admin  | Delete a product                       |
+| GET    | `/categories`                 | –      | List categories (`?parent`)            |
+| POST   | `/categories`                 | Admin  | Create a category                      |
+| GET    | `/categories/:categoryID`     | –      | Get a category                         |
+| PATCH  | `/categories/:categoryID`     | Admin  | Update a category                      |
+| DELETE | `/categories/:categoryID`     | Admin  | Delete a category                      |
+| GET    | `/brands`                     | –      | List brands                            |
+| POST   | `/brands`                     | Admin  | Create a brand                         |
+| GET    | `/brands/:brandID`            | –      | Get a brand                            |
+| PATCH  | `/brands/:brandID`            | Admin  | Update a brand                         |
+| DELETE | `/brands/:brandID`            | Admin  | Delete a brand                         |
+| GET    | `/cart`                       | Bearer | Get your cart (priced, with subtotal)  |
+| POST   | `/cart/items`                 | Bearer | Add an item (merges quantity)          |
+| PATCH  | `/cart/items/:productID`      | Bearer | Set an item's quantity                 |
+| DELETE | `/cart/items/:productID`      | Bearer | Remove an item                         |
+| DELETE | `/cart`                       | Bearer | Empty the cart                         |
+| POST   | `/cart/coupon`                | Bearer | Apply a coupon code                    |
+| DELETE | `/cart/coupon`                | Bearer | Remove the applied coupon              |
+| GET    | `/coupons`                    | Admin  | List coupons                           |
+| POST   | `/coupons`                    | Admin  | Create a coupon                        |
+| GET    | `/coupons/:couponID`          | Admin  | Get a coupon                           |
+| PATCH  | `/coupons/:couponID`          | Admin  | Update a coupon                        |
+| DELETE | `/coupons/:couponID`          | Admin  | Delete a coupon                        |
+| GET    | `/orders`                     | Bearer | List orders (`?scope=all` for admin)   |
+| POST   | `/orders`                     | Bearer | Checkout — order from your cart        |
+| GET    | `/orders/:orderID`            | Bearer | Get an order (owner or admin)          |
+| PATCH  | `/orders/:orderID/status`     | Admin  | Update order status                    |
+| POST   | `/orders/:orderID/cancel`     | Bearer | Cancel your own pending order          |
+| POST   | `/payments`                   | Bearer | Create a payment intent for an order   |
+| POST   | `/payments/webhook`           | –      | Gateway callback (signature-verified)  |
+| GET    | `/payments/:paymentID`        | Bearer | Get a payment (owner or admin)         |
+| POST   | `/payments/:paymentID/refund` | Admin  | Refund a succeeded payment             |
 
 Send the token as `Authorization: Bearer <token>`.
+
+**Auth & accounts:** `POST /users/login` returns a short-lived `token` (access) and a `refreshToken`. Send the access token as `Authorization: Bearer <token>`; when it expires, get a new one from `POST /users/refresh`. `POST /users/logout` revokes a refresh token. Signup emails a verification link (`POST /users/verify-email`); `POST /users/forgot-password` → `POST /users/reset-password` handles resets (and revokes existing refresh tokens). Emails are delivered through a mock notifier (`api/services/notifications.js`) — swap it for a real provider with the same `sendEmail` interface.
 
 **Ordering flow:** add products to the cart (`POST /cart/items`), then check out with `POST /orders`, which snapshots current prices into a new `pending` order and empties the cart. Admins move orders through the lifecycle via `PATCH /orders/:orderID/status`; owners can cancel while still `pending`.
 
@@ -155,7 +169,7 @@ api/
   middlewares/   # auth, validation, error handling, rate limiting
   models/        # Mongoose schemas
   routes/        # Express routers
-  services/      # domain logic (inventory, payments gateway, coupons)
+  services/      # domain logic (inventory, payments, coupons, notifications)
   utils/         # response envelope, logger, pagination, helpers
   validators/    # Zod schemas
 app.js           # app wiring + server startup

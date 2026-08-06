@@ -17,12 +17,37 @@ const tags = z
 const signup = z.object({
   email: z.email("A valid email is required"),
   password: z.string().min(8, "Password must be at least 8 characters"),
+  name: z.string().trim().min(1).optional(),
 });
 
 const login = z.object({
   email: z.email("A valid email is required"),
   password: z.string().min(1, "Password is required"),
 });
+
+const refreshToken = z.object({
+  refreshToken: z.string().min(1, "A refresh token is required"),
+});
+
+const verifyEmail = z.object({
+  token: z.string().min(1, "A token is required"),
+});
+
+const forgotPassword = z.object({
+  email: z.email("A valid email is required"),
+});
+
+const resetPassword = z.object({
+  token: z.string().min(1, "A token is required"),
+  password: z.string().min(8, "Password must be at least 8 characters"),
+});
+
+const updateMe = z
+  .object({
+    name: z.string().trim().min(1),
+    phone: z.string().trim().min(1),
+  })
+  .partial();
 
 const nonNegativeInt = z.coerce
   .number()
@@ -116,6 +141,11 @@ const cartCoupon = z.object({
 module.exports = {
   signup,
   login,
+  refreshToken,
+  verifyEmail,
+  forgotPassword,
+  resetPassword,
+  updateMe,
   productCreate,
   productUpdate,
   productStockUpdate,

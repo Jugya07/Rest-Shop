@@ -54,11 +54,19 @@ line "5) POST /users/signup duplicate email  → 409"
 show -X POST "$BASE/users/signup" -H 'Content-Type: application/json' \
   -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}"
 
-line "6) POST /users/login (correct)  → 200 + token"
+line "6) POST /users/login (correct)  → 200 + access & refresh tokens"
 LOGIN=$(curl -s -X POST "$BASE/users/login" -H 'Content-Type: application/json' \
   -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}")
 echo "$LOGIN"
 TOKEN=$(printf '%s' "$LOGIN" | field token)
+REFRESH=$(printf '%s' "$LOGIN" | field refreshToken)
+
+line "6b) POST /users/refresh  → 200, new access token"
+show -X POST "$BASE/users/refresh" -H 'Content-Type: application/json' \
+  -d "{\"refreshToken\":\"$REFRESH\"}"
+
+line "6c) GET /users/me  → 200, own profile (no secrets)"
+show "$BASE/users/me" -H "Authorization: Bearer $TOKEN"
 
 line "7) login wrong password  → 401 'Invalid credentials'"
 show -X POST "$BASE/users/login" -H 'Content-Type: application/json' \
